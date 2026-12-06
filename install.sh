@@ -374,6 +374,19 @@ if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
     esac
 fi
 
+extract_zip() {
+    zip_file="$1"
+    dest_dir="$2"
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$zip_file" -d "$dest_dir"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -m zipfile -e "$zip_file" "$dest_dir"
+    else
+        echo "Error: neither unzip nor python3 found to extract $zip_file." >&2
+        exit 1
+    fi
+}
+
 # 1. Install or skip mod
 if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ]; then
     msg skip_mod "v$TARGET_MOD_VER"
@@ -387,7 +400,7 @@ else
 
     ADV_EXTRACT="$WORK_DIR/adv_extract"
     mkdir -p -- "$ADV_EXTRACT"
-    unzip -q "$ADVISOR_ZIP" -d "$ADV_EXTRACT"
+    extract_zip "$ADVISOR_ZIP" "$ADV_EXTRACT"
     DLL_PATH=$(find "$ADV_EXTRACT" -name "SpireAdvisor.dll" | head -n1)
     if [ -z "$DLL_PATH" ]; then
         echo "Error: SpireAdvisor.dll not found in $ADVISOR_ZIP" >&2
@@ -434,7 +447,7 @@ if [ "$ROLES" != "none" ]; then
             elif [ "${LOCAL_WEIGHTS_PATH%.zip}" != "$LOCAL_WEIGHTS_PATH" ]; then
                 W_EXT="$WORK_DIR/w_extract"
                 mkdir -p -- "$W_EXT"
-                unzip -q "$LOCAL_WEIGHTS_PATH" -d "$W_EXT"
+                extract_zip "$LOCAL_WEIGHTS_PATH" "$W_EXT"
                 find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
             else
                 cp -f -- "$LOCAL_WEIGHTS_PATH" "$MODELS_DIR/"
@@ -447,7 +460,7 @@ if [ "$ROLES" != "none" ]; then
             download_with_verify "$PACK_URL" "$PACK_ZIP" "$PACK_SHA"
             W_EXT="$WORK_DIR/w_extract"
             mkdir -p -- "$W_EXT"
-            unzip -q "$PACK_ZIP" -d "$W_EXT"
+            extract_zip "$PACK_ZIP" "$W_EXT"
             find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
         else
             OLD_IFS="$IFS"

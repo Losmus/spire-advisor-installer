@@ -1,0 +1,105 @@
+#!/bin/sh
+# Offline smoke tests for install.sh (POSIX sh, no network calls).
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+INSTALLER="$REPO_ROOT/install.sh"
+
+TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/sa-sh-test-XXXXXX")
+cleanup() { rm -rf -- "$TMP_ROOT"; }
+trap cleanup EXIT
+
+assert_exists() {
+    [ -e "$1" ] || { echo "ASSERTION FAILED: expected $1 to exist" >&2; exit 1; }
+}
+
+assert_not_exists() {
+    [ ! -e "$1" ] || { echo "ASSERTION FAILED: expected $1 not to exist" >&2; exit 1; }
+}
+
+# Build synthetic release zips using python3 or zip
+PKG_SRC="$TMP_ROOT/pkg_src/SpireAdvisor-v1.7.4-STS2-v0.114.0/mod/SpireAdvisor"
+mkdir -p -- "$PKG_SRC/server" "$PKG_SRC/vocab"
+printf 'dummy-dll' > "$PKG_SRC/SpireAdvisor.dll"
+printf '{"id":"SpireAdvisor","version":"1.7.4"}' > "$PKG_SRC/SpireAdvisor.json"
+printf '# dummy' > "$PKG_SRC/server/advisor_server.py"
+printf '{}' > "$PKG_SRC/vocab/vocab.json"
+
+W_SRC="$TMP_ROOT/w_src"
+mkdir -p -- "$W_SRC"
+printf 'dummy-pt-1' > "$W_SRC/IRONCLAD-test.pt"
+printf 'dummy-pt-2' > "$W_SRC/SILENT-test.pt"
+
+ADV_ZIP="$TMP_ROOT/SpireAdvisor-v1.7.4-STS2-v0.114.0.zip"
+W_ZIP="$TMP_ROOT/weights.zip"
+
+if command -v zip >/dev/null 2>&1; then
+    (cd "$TMP_ROOT/pkg_src" && zip -qr "$ADV_ZIP" .)
+    (cd "$W_SRC" && zip -qr "$W_ZIP" .)
+else
+    python3 - "$TMP_ROOT/pkg_src" "$ADV_ZIP" "$W_SRC" "$W_ZIP" <<'PY'
+import pathlib, sys, zipfile
+def pack(src_dir, out_zip):
+    src = pathlib.Path(src_dir)
+    with zipfile.ZipFile(out_zip, "w") as zf:
+        for p in src.rglob("*"):
+            if p.is_file():
+                zf.write(p, p.relative_to(src))
+pack(sys.argv[1], sys.argv[2])
+pack(sys.argv[3], sys.argv[4])
+PY
+fi
+
+GAME_DIR="$TMP_ROOT/FakeGame"
+OTHER_MOD="$GAME_DIR/mods/OtherMod"
+mkdir -p -- "$OTHER_MOD"
+printf 'untouched' > "$OTHER_MOD/keep.txt"
+printf '{"version":"v0.114.0","commit":"a7b9a9c0"}' > "$GAME_DIR/release_info.json"
+
+APP_DATA="$TMP_ROOT/AppData/SpireAdvisor"
+MODELS_DIR="$APP_DATA/models"
+
+echo "[Test 1] Fresh offline install..."
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes
+assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
+assert_exists "$MODELS_DIR/IRONCLAD-test.pt"
+assert_exists "$MODELS_DIR/SILENT-test.pt"
+assert_exists "$OTHER_MOD/keep.txt"
+
+echo "[Test 2] Smart skip & --force reinstall..."
+printf '{"scan_interval_ms":99}' > "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.config.json"
+mkdir -p -- "$GAME_DIR/mods/SpireAdvisor/models"
+printf 'keep-me' > "$GAME_DIR/mods/SpireAdvisor/models/custom.pt"
+printf 'skip-check' > "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
+
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang zh --yes
+assert_exists "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
+
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --force --lang en --yes
+assert_not_exists "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
+grep -q '99' "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.config.json"
+assert_exists "$GAME_DIR/mods/SpireAdvisor/models/custom.pt"
+
+echo "[Test 3] Broken install auto-repair..."
+rm -f -- "$GAME_DIR/mods/SpireAdvisor/server/advisor_server.py"
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang zh --yes
+assert_exists "$GAME_DIR/mods/SpireAdvisor/server/advisor_server.py"
+
+echo "[Test 4] Version mismatch rejection..."
+printf '{"version":"v0.999.0","commit":"deadbeef"}' > "$GAME_DIR/release_info.json"
+if sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --yes 2>/dev/null; then
+    echo "ASSERTION FAILED: version mismatch must fail" >&2
+    exit 1
+fi
+
+echo "[Test 5] Uninstall & --purge-data..."
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --yes
+assert_not_exists "$GAME_DIR/mods/SpireAdvisor"
+assert_exists "$MODELS_DIR/IRONCLAD-test.pt"
+assert_exists "$OTHER_MOD/keep.txt"
+
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --purge-data --yes
+assert_not_exists "$APP_DATA"
+
+echo "ALL SH SMOKE TESTS PASSED!"
