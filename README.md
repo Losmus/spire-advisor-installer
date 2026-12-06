@@ -1,5 +1,7 @@
 # SpireAdvisor Installer
 
+**中文** | [English](README.en.md)
+
 一键命令行安装、更新与卸载脚本，用于快速部署 [YuuLuo/spire-advisor](https://github.com/YuuLuo/spire-advisor)（游戏内 AI 顾问与自动爬塔 Mod）及其配套模型 [YuuLuo/spirenet](https://github.com/YuuLuo/spirenet)。
 
 无需克隆本仓库或上游源码，直接拉取官方 Release 预编译包并校验 SHA-256。
