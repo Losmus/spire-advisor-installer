@@ -1,0 +1,5 @@
+# Temporary downloads and test artifacts
+tmp/
+*.zip
+*.pt
+.test_tmp/
