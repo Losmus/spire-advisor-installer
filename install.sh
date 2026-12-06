@@ -199,17 +199,40 @@ mkdir -p -- "$CACHE_DIR"
 cleanup() { rm -rf -- "$WORK_DIR"; }
 trap cleanup EXIT
 
+BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.top/ https://ghproxy.net/"
+
 fetch_json() {
-    curl -fsSL -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "$1"
+    url="$1"
+    out="$2"
+    if [ -n "$MIRROR" ]; then
+        curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "${MIRROR%/}/$url" -o "$out"
+        return
+    fi
+    if curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "$url" -o "$out" 2>/dev/null; then
+        return
+    fi
+    for m in $BUILTIN_MIRRORS; do
+        echo "[WARN] Direct API failed; trying built-in mirror $m ..."
+        if curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "${m%/}/$url" -o "$out" 2>/dev/null; then
+            return
+        fi
+    done
+    echo "Error: failed to fetch release metadata from $url" >&2
+    exit 1
+}
+
+try_single_download() {
+    final_url="$1"
+    dest="$2"
+    curl -fL -C - --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" "$final_url" && return 0
+    rm -f -- "$dest"
+    curl -fL --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" "$final_url"
 }
 
 download_with_verify() {
     url="$1"
     dest="$2"
     expected_sha="$3"
-    if [ -n "$MIRROR" ]; then
-        url="${MIRROR%/}/$url"
-    fi
     if [ "$FORCE" -eq 0 ] && [ -f "$dest" ] && [ -n "$expected_sha" ]; then
         actual=$(sha256_file "$dest")
         if [ "$actual" = "$expected_sha" ]; then
@@ -220,19 +243,40 @@ download_with_verify() {
     if [ "$FORCE" -eq 1 ]; then
         rm -f -- "$dest"
     fi
-    curl -fL -C - --retry 5 --retry-delay 3 -o "$dest" "$url" || {
-        rm -f -- "$dest"
-        curl -fL --retry 5 --retry-delay 3 -o "$dest" "$url"
-    }
-    if [ -n "$expected_sha" ]; then
-        actual=$(sha256_file "$dest")
-        if [ "$actual" != "$expected_sha" ]; then
-            rm -f -- "$dest"
-            echo "Error: SHA-256 mismatch for $(basename "$dest")" >&2
-            exit 1
+
+    if [ -n "$MIRROR" ]; then
+        try_single_download "${MIRROR%/}/$url" "$dest"
+        if [ -n "$expected_sha" ]; then
+            actual=$(sha256_file "$dest")
+            [ "$actual" = "$expected_sha" ] || { rm -f -- "$dest"; echo "Error: SHA-256 mismatch" >&2; exit 1; }
+            echo "[OK] SHA-256 verified: $actual"
         fi
-        echo "[OK] SHA-256 verified: $actual"
+        return
     fi
+
+    for m in "DIRECT" $BUILTIN_MIRRORS; do
+        if [ "$m" = "DIRECT" ]; then
+            final_url="$url"
+        else
+            echo "[WARN] Trying built-in mirror $m ..."
+            final_url="${m%/}/$url"
+        fi
+        if try_single_download "$final_url" "$dest"; then
+            if [ -n "$expected_sha" ]; then
+                actual=$(sha256_file "$dest")
+                if [ "$actual" = "$expected_sha" ]; then
+                    echo "[OK] SHA-256 verified: $actual"
+                    return
+                fi
+                echo "[WARN] SHA-256 mismatch from $final_url; discarding."
+                rm -f -- "$dest"
+            else
+                return
+            fi
+        fi
+    done
+    echo "Error: failed to download $(basename "$dest") from direct and all built-in mirrors." >&2
+    exit 1
 }
 
 check_game_version() {
@@ -313,7 +357,7 @@ if [ -z "$ADVISOR_ZIP" ]; then
         API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/tags/$ADVISOR_TAG"
     fi
     ADV_JSON="$WORK_DIR/adv.json"
-    fetch_json "$API_URL" > "$ADV_JSON"
+    fetch_json "$API_URL" "$ADV_JSON"
     ADV_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*SpireAdvisor-v[^"]*-STS2-[^"]*\.zip"' "$ADV_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
     if [ -z "$ADV_URL" ]; then
         echo "Error: could not find SpireAdvisor release zip." >&2
@@ -340,7 +384,7 @@ if [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then
     else
         NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/tags/$WEIGHTS_TAG"
     fi
-    fetch_json "$NET_API" > "$NET_JSON"
+    fetch_json "$NET_API" "$NET_JSON"
 fi
 
 MOD_OK=0

@@ -2,53 +2,60 @@
 .SYNOPSIS
     One-click release installer / updater / uninstaller for SpireAdvisor & SpireNet (Slay the Spire 2).
 .DESCRIPTION
-    Downloads official prebuilt releases from YuuLuo/spire-advisor and YuuLuo/spirenet,
-    verifies SHA-256 checksums, validates the local Slay the Spire 2 game version,
-    installs the mod into <GameDir>\mods\SpireAdvisor (preserving existing config & models),
-    and places .pt weights into %LOCALAPPDATA%\SpireAdvisor\models\.
+    Downloads official prebuilt releases from YuuLuo/spire-advisor and YuuLuo/spirenet
+    with automatic multi-mirror failover, verifies SHA-256 checksums, validates the local
+    Slay the Spire 2 game version, installs the mod into <gamedir>\mods\SpireAdvisor
+    (preserving existing config & models), and places .pt weights into %LOCALAPPDATA%\SpireAdvisor\models\.
 .EXAMPLE
     irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/install.ps1 | iex
 .EXAMPLE
-    .\install.ps1 -Roles ironclad,silent
+    .\install.ps1 -roles ironclad,silent
 .EXAMPLE
-    .\install.ps1 -GameDir "G:\SteamLibrary\steamapps\common\Slay the Spire 2" -Mirror "https://gh-proxy.com/"
+    .\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2" -mirror "https://gh-proxy.com/"
 .EXAMPLE
-    .\install.ps1 -Force
+    .\install.ps1 -force
 .EXAMPLE
-    .\install.ps1 -Uninstall
+    .\install.ps1 -uninstall
 #>
 [CmdletBinding()]
 param(
-    [string]$GameDir = "",
-    [string]$ModelsDir = "",
-    [string[]]$Roles = @("all"),
-    [string]$AdvisorTag = "latest",
-    [string]$WeightsTag = "latest",
-    [string]$Mirror = "",
-    [string]$LocalAdvisorZip = "",
-    [string]$LocalWeightsPath = "",
+    [string]$gamedir = "",
+    [string]$modelsdir = "",
+    [string[]]$roles = @("all"),
+    [string]$advisortag = "latest",
+    [string]$weightstag = "latest",
+    [string]$mirror = "",
+    [string]$localadvisorzip = "",
+    [string]$localweightspath = "",
     [ValidateSet("", "zh", "en")]
-    [string]$Lang = "",
-    [switch]$Force,
-    [switch]$SkipVersionCheck,
-    [switch]$Uninstall,
-    [switch]$PurgeData,
-    [switch]$Yes
+    [string]$lang = "",
+    [switch]$force,
+    [switch]$skipversioncheck,
+    [switch]$uninstall,
+    [switch]$purgedata,
+    [switch]$yes
 )
 
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+$BUILTIN_MIRRORS = @(
+    "https://gh-proxy.com/",
+    "https://v4.gh-proxy.org/",
+    "https://ghfast.top/",
+    "https://ghproxy.net/"
+)
+
 function Resolve-UiLang {
-    param([string]$ExplicitLang)
-    if ($ExplicitLang -eq "zh" -or $ExplicitLang -eq "en") { return $ExplicitLang }
+    param([string]$explicit_lang)
+    if ($explicit_lang -eq "zh" -or $explicit_lang -eq "en") { return $explicit_lang }
     try {
         if ((Get-UICulture).TwoLetterISOLanguageName -eq "zh") { return "zh" }
     } catch {}
     return "en"
 }
 
-$UI_LANG = Resolve-UiLang -ExplicitLang $Lang
+$UI_LANG = Resolve-UiLang -explicit_lang $lang
 
 $MSG = @{
     zh = @{
@@ -68,6 +75,7 @@ $MSG = @{
         repairing_mod       = "检测到本地 Mod 文件不完整或版本过旧，将自动修复/升级..."
         skip_mod_step       = "跳过 Mod 覆盖（已是最新 v{0}）。"
         skip_weights_step   = "跳过权重下载（本地 .pt 均已通过校验）。"
+        try_mirror          = "直连失败，尝试内置镜像 {0} ..."
         install_done        = "SpireAdvisor & SpireNet 安装完成！"
         next_step           = "下一步：启动《杀戮尖塔2》-> 设置 -> Mods -> 勾选启用 SpireAdvisor（首次启用按提示重启一次）。"
         uninstall_done      = "SpireAdvisor 已卸载。"
@@ -89,6 +97,7 @@ $MSG = @{
         repairing_mod       = "Detected incomplete or outdated local mod files; repairing/upgrading..."
         skip_mod_step       = "Skipped mod reinstall (already on v{0})."
         skip_weights_step   = "Skipped weights download (all local .pt files verified)."
+        try_mirror          = "Direct connection failed; trying built-in mirror {0} ..."
         install_done        = "SpireAdvisor & SpireNet installation complete!"
         next_step           = "Next step: Launch Slay the Spire 2 -> Settings -> Mods -> enable SpireAdvisor (restart once if first time)."
         uninstall_done      = "SpireAdvisor uninstalled."
@@ -96,9 +105,9 @@ $MSG = @{
 }
 
 function T {
-    param([string]$Key, [object[]]$FmtArgs = @())
-    $tmpl = $MSG[$UI_LANG][$Key]
-    if ($FmtArgs.Count -gt 0) { return ($tmpl -f $FmtArgs) }
+    param([string]$key, [object[]]$fmt_args = @())
+    $tmpl = $MSG[$UI_LANG][$key]
+    if ($fmt_args.Count -gt 0) { return ($tmpl -f $fmt_args) }
     return $tmpl
 }
 
@@ -142,11 +151,11 @@ function Get-SteamLibraryPaths {
 }
 
 function Find-Sts2GameDir {
-    param([string]$ExplicitDir)
-    if ($ExplicitDir) {
-        $d = $ExplicitDir.TrimEnd('\', '/')
+    param([string]$explicit_dir)
+    if ($explicit_dir) {
+        $d = $explicit_dir.TrimEnd('\', '/')
         if (-not (Test-Path $d)) {
-            throw "Specified -GameDir does not exist: $d"
+            throw "Specified -gamedir does not exist: $d"
         }
         return $d
     }
@@ -164,8 +173,8 @@ function Find-Sts2GameDir {
         }
     }
 
-    if ($Yes) {
-        throw "Could not auto-detect Slay the Spire 2 directory. Pass -GameDir explicitly."
+    if ($yes) {
+        throw "Could not auto-detect Slay the Spire 2 directory. Pass -gamedir explicitly."
     }
 
     $inputDir = Read-Host (T "prompt_game_dir")
@@ -176,25 +185,56 @@ function Find-Sts2GameDir {
     return $inputDir
 }
 
+function Format-DownloadUrl {
+    param([string]$url, [string]$mirror_prefix)
+    if (-not $mirror_prefix) { return $url }
+    $prefix = $mirror_prefix.TrimEnd('/') + "/"
+    return "$prefix$url"
+}
+
+function Get-CandidateMirrors {
+    param([string]$explicit_mirror)
+    if ($explicit_mirror) {
+        return @($explicit_mirror)
+    }
+    $list = New-Object System.Collections.Generic.List[string]
+    $list.Add("") # direct first
+    foreach ($m in $BUILTIN_MIRRORS) { $list.Add($m) }
+    return $list
+}
+
 function Get-GitHubRelease {
-    param([string]$Repo, [string]$Tag)
-    $endpoint = if ($Tag -eq "latest" -or -not $Tag) {
-        "https://api.github.com/repos/$Repo/releases/latest"
+    param([string]$repo, [string]$tag, [string]$explicit_mirror)
+    $endpoint = if ($tag -eq "latest" -or -not $tag) {
+        "https://api.github.com/repos/$repo/releases/latest"
     } else {
-        "https://api.github.com/repos/$Repo/releases/tags/$Tag"
+        "https://api.github.com/repos/$repo/releases/tags/$tag"
     }
     $headers = @{
         "User-Agent" = "spire-advisor-installer"
         "Accept"     = "application/vnd.github+json"
     }
-    return Invoke-RestMethod -Uri $endpoint -Headers $headers -TimeoutSec 30
+    $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
+    $lastErr = $null
+    foreach ($m in $mirrors) {
+        $u = Format-DownloadUrl -url $endpoint -mirror_prefix $m
+        try {
+            return Invoke-RestMethod -Uri $u -Headers $headers -TimeoutSec 20
+        } catch {
+            $lastErr = $_
+            if ($m -eq "" -and $mirrors.Count -gt 1) {
+                Write-Warn (T "try_mirror" @($mirrors[1]))
+            }
+        }
+    }
+    throw "Failed to fetch release info for $repo ($tag): $lastErr"
 }
 
 function Find-Sha256InReleaseBody {
-    param([string]$Body, [string]$FileName)
-    if (-not $Body -or -not $FileName) { return $null }
-    $escaped = [regex]::Escape($FileName)
-    foreach ($line in ($Body -split "`r?`n")) {
+    param([string]$body, [string]$filename)
+    if (-not $body -or -not $filename) { return $null }
+    $escaped = [regex]::Escape($filename)
+    foreach ($line in ($body -split "`r?`n")) {
         if ($line -match $escaped) {
             if ($line -match '([0-9a-fA-F]{64})') {
                 return $Matches[1].ToLowerInvariant()
@@ -205,10 +245,10 @@ function Find-Sha256InReleaseBody {
 }
 
 function Get-PtChecksumsFromReleaseBody {
-    param([string]$Body)
+    param([string]$body)
     $map = @{}
-    if (-not $Body) { return $map }
-    foreach ($line in ($Body -split "`r?`n")) {
+    if (-not $body) { return $map }
+    foreach ($line in ($body -split "`r?`n")) {
         if ($line -match '([0-9a-fA-F]{64})\s+([^\s`|]+\.pt)') {
             $map[$Matches[2]] = $Matches[1].ToLowerInvariant()
         } elseif ($line -match '([^\s`|]+\.pt).*?([0-9a-fA-F]{64})') {
@@ -218,86 +258,106 @@ function Get-PtChecksumsFromReleaseBody {
     return $map
 }
 
-function Format-DownloadUrl {
-    param([string]$Url, [string]$MirrorPrefix)
-    if (-not $MirrorPrefix) { return $Url }
-    $prefix = $MirrorPrefix.TrimEnd('/') + "/"
-    return "$prefix$Url"
+function Invoke-SingleDownload {
+    param([string]$final_url, [string]$dest_path)
+    $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($curl) {
+        Write-Host "    Downloading: $final_url"
+        & $curl.Source -L -C - --connect-timeout 15 --retry 2 --retry-delay 2 --ssl-no-revoke --fail --progress-bar -o $dest_path $final_url
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+            & $curl.Source -L --connect-timeout 15 --retry 2 --retry-delay 2 --ssl-no-revoke --fail --progress-bar -o $dest_path $final_url
+            if ($LASTEXITCODE -ne 0) {
+                return $false
+            }
+        }
+        return $true
+    } else {
+        Write-Host "    Downloading (Invoke-WebRequest): $final_url"
+        try {
+            Invoke-WebRequest -Uri $final_url -OutFile $dest_path -TimeoutSec 300
+            return $true
+        } catch {
+            return $false
+        }
+    }
 }
 
 function Invoke-DownloadWithVerify {
     param(
-        [string]$Url,
-        [string]$DestPath,
-        [string]$ExpectedSha256,
-        [string]$MirrorPrefix,
-        [switch]$ForceDownload
+        [string]$url,
+        [string]$dest_path,
+        [string]$expected_sha256,
+        [string]$explicit_mirror,
+        [switch]$force_download
     )
-    $finalUrl = Format-DownloadUrl -Url $Url -MirrorPrefix $MirrorPrefix
-    $parent = Split-Path -Parent $DestPath
+    $parent = Split-Path -Parent $dest_path
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
 
-    if ((-not $ForceDownload) -and (Test-Path $DestPath) -and $ExpectedSha256) {
-        $existingHash = (Get-FileHash -Path $DestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($existingHash -eq $ExpectedSha256) {
-            Write-Ok "Cached file verified (SHA-256 match): $(Split-Path -Leaf $DestPath)"
+    if ((-not $force_download) -and (Test-Path $dest_path) -and $expected_sha256) {
+        $existingHash = (Get-FileHash -Path $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($existingHash -eq $expected_sha256) {
+            Write-Ok "Cached file verified (SHA-256 match): $(Split-Path -Leaf $dest_path)"
             return
         }
     }
 
-    if ($ForceDownload -and (Test-Path $DestPath)) {
-        Remove-Item -Force -ErrorAction SilentlyContinue $DestPath
+    if ($force_download -and (Test-Path $dest_path)) {
+        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
     }
 
-    $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
-    if ($curl) {
-        Write-Host "    Downloading: $finalUrl"
-        & $curl.Source -L -C - --retry 5 --retry-delay 3 --ssl-no-revoke --fail --progress-bar -o $DestPath $finalUrl
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warn "Resumed curl exited with $LASTEXITCODE; retrying fresh download..."
-            Remove-Item -Force -ErrorAction SilentlyContinue $DestPath
-            & $curl.Source -L --retry 5 --retry-delay 3 --ssl-no-revoke --fail --progress-bar -o $DestPath $finalUrl
-            if ($LASTEXITCODE -ne 0) {
-                throw "Download failed (curl exit code $LASTEXITCODE): $finalUrl"
+    $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
+    $downloaded = $false
+
+    for ($i = 0; $i -lt $mirrors.Count; $i++) {
+        $m = $mirrors[$i]
+        $finalUrl = Format-DownloadUrl -url $url -mirror_prefix $m
+        if (Invoke-SingleDownload -final_url $finalUrl -dest_path $dest_path) {
+            if ($expected_sha256) {
+                $actual = (Get-FileHash -Path $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actual -eq $expected_sha256) {
+                    Write-Ok "SHA-256 verified: $actual"
+                    $downloaded = $true
+                    break
+                }
+                Write-Warn "SHA-256 mismatch from $finalUrl (expected $expected_sha256, got $actual); discarding."
+                Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+            } else {
+                Write-Warn "No SHA-256 found in release notes for $(Split-Path -Leaf $dest_path); skipped hash check."
+                $downloaded = $true
+                break
             }
         }
-    } else {
-        Write-Host "    Downloading (Invoke-WebRequest): $finalUrl"
-        Invoke-WebRequest -Uri $finalUrl -OutFile $DestPath -TimeoutSec 300
+        if ($i + 1 -lt $mirrors.Count) {
+            Write-Warn (T "try_mirror" @($mirrors[$i + 1]))
+        }
     }
 
-    if ($ExpectedSha256) {
-        $actual = (Get-FileHash -Path $DestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actual -ne $ExpectedSha256) {
-            Remove-Item -Force -ErrorAction SilentlyContinue $DestPath
-            throw "SHA-256 mismatch for $(Split-Path -Leaf $DestPath)! Expected: $ExpectedSha256, Actual: $actual"
-        }
-        Write-Ok "SHA-256 verified: $actual"
-    } else {
-        Write-Warn "No SHA-256 found in release notes for $(Split-Path -Leaf $DestPath); skipped hash check."
+    if (-not $downloaded) {
+        throw "Failed to download $(Split-Path -Leaf $dest_path) from direct and all built-in mirrors."
     }
 }
 
 function Assert-GameVersion {
-    param([string]$GameRoot, [string]$ExpectedVersion)
-    if ($SkipVersionCheck) {
-        Write-Warn "Skipping game version check (-SkipVersionCheck)."
+    param([string]$game_root, [string]$expected_version)
+    if ($skipversioncheck) {
+        Write-Warn "Skipping game version check (-skipversioncheck)."
         return
     }
-    $releaseInfoPath = Join-Path $GameRoot "release_info.json"
+    $releaseInfoPath = Join-Path $game_root "release_info.json"
     if (-not (Test-Path $releaseInfoPath)) {
-        throw "Missing release_info.json in $GameRoot. Cannot verify game version (use -SkipVersionCheck to bypass)."
+        throw "Missing release_info.json in $game_root. Cannot verify game version (use -skipversioncheck to bypass)."
     }
     $info = Get-Content -Path $releaseInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($info.version -ne $ExpectedVersion) {
-        throw "Game version mismatch! Found '$($info.version)' in release_info.json, expected '$ExpectedVersion'. Use -SkipVersionCheck to force."
+    if ($info.version -ne $expected_version) {
+        throw "Game version mismatch! Found '$($info.version)' in release_info.json, expected '$expected_version'. Use -skipversioncheck to force."
     }
     Write-Ok "Game version verified: $($info.version) (commit $($info.commit))"
 }
 
 function Test-ModUpToDate {
-    param([string]$GameRoot, [string]$ExpectedModVersion)
-    $modDir = Join-Path $GameRoot "mods\SpireAdvisor"
+    param([string]$game_root, [string]$expected_mod_version)
+    $modDir = Join-Path $game_root "mods\SpireAdvisor"
     $required = @(
         "SpireAdvisor.dll",
         "SpireAdvisor.json",
@@ -309,11 +369,11 @@ function Test-ModUpToDate {
             return $false
         }
     }
-    if (-not $ExpectedModVersion) { return $true }
+    if (-not $expected_mod_version) { return $true }
     try {
         $manifest = Get-Content -Path (Join-Path $modDir "SpireAdvisor.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $localVer = ([string]$manifest.version).Trim().TrimStart('v')
-        $targetVer = $ExpectedModVersion.Trim().TrimStart('v')
+        $targetVer = $expected_mod_version.Trim().TrimStart('v')
         return ($localVer -eq $targetVer)
     } catch {
         return $false
@@ -322,21 +382,21 @@ function Test-ModUpToDate {
 
 function Test-WeightsUpToDate {
     param(
-        [string]$TargetModelsDir,
-        [string[]]$NormalizedRoles,
-        [object]$NetRelease
+        [string]$target_models_dir,
+        [string[]]$normalized_roles,
+        [object]$net_release
     )
-    if ($NormalizedRoles -contains "none") { return $true }
-    if (-not (Test-Path $TargetModelsDir)) { return $false }
+    if ($normalized_roles -contains "none") { return $true }
+    if (-not (Test-Path $target_models_dir)) { return $false }
 
-    $checksumMap = Get-PtChecksumsFromReleaseBody -Body $NetRelease.body
+    $checksumMap = Get-PtChecksumsFromReleaseBody -body $net_release.body
     if ($checksumMap.Count -eq 0) { return $false }
 
     $expectedFiles = New-Object System.Collections.Generic.List[string]
-    if ($NormalizedRoles -contains "all") {
+    if ($normalized_roles -contains "all") {
         foreach ($k in $checksumMap.Keys) { $expectedFiles.Add($k) }
     } else {
-        foreach ($role in $NormalizedRoles) {
+        foreach ($role in $normalized_roles) {
             $prefix = $role.ToUpperInvariant() + "-"
             $matched = $checksumMap.Keys | Where-Object { $_ -like "$prefix*" } | Select-Object -First 1
             if (-not $matched) { return $false }
@@ -346,7 +406,7 @@ function Test-WeightsUpToDate {
 
     if ($expectedFiles.Count -eq 0) { return $false }
     foreach ($fname in $expectedFiles) {
-        $fpath = Join-Path $TargetModelsDir $fname
+        $fpath = Join-Path $target_models_dir $fname
         if (-not (Test-Path $fpath)) { return $false }
         $actual = (Get-FileHash -Path $fpath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $checksumMap[$fname]) { return $false }
@@ -355,8 +415,8 @@ function Test-WeightsUpToDate {
 }
 
 function Invoke-Uninstall {
-    param([string]$GameRoot, [string]$TargetModelsDir, [switch]$Purge)
-    $modTarget = Join-Path $GameRoot "mods\SpireAdvisor"
+    param([string]$game_root, [string]$target_models_dir, [switch]$purge)
+    $modTarget = Join-Path $game_root "mods\SpireAdvisor"
     if (Test-Path $modTarget) {
         Remove-Item -Recurse -Force $modTarget
         Write-Ok "Removed mod directory: $modTarget"
@@ -364,38 +424,38 @@ function Invoke-Uninstall {
         Write-Warn "Mod directory not found (already removed): $modTarget"
     }
 
-    if ($Purge) {
-        $appDataDir = Split-Path -Parent $TargetModelsDir
+    if ($purge) {
+        $appDataDir = Split-Path -Parent $target_models_dir
         if (Test-Path $appDataDir) {
             Remove-Item -Recurse -Force $appDataDir
             Write-Ok "Purged data directory: $appDataDir"
         }
     } else {
-        Write-Host "    Kept models & config in $(Split-Path -Parent $TargetModelsDir) (pass -PurgeData to remove)."
+        Write-Host "    Kept models & config in $(Split-Path -Parent $target_models_dir) (pass -purgedata to remove)."
     }
     Write-Ok (T "uninstall_done")
 }
 
 function Install-ModFromZip {
-    param([string]$ZipPath, [string]$GameRoot, [string]$WorkDir)
-    $extractDir = Join-Path $WorkDir "advisor_extract"
+    param([string]$zip_path, [string]$game_root, [string]$work_dir)
+    $extractDir = Join-Path $work_dir "advisor_extract"
     if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-    Expand-Archive -Path $ZipPath -DestinationPath $extractDir -Force
+    Expand-Archive -Path $zip_path -DestinationPath $extractDir -Force
 
     $dllFile = Get-ChildItem -Path $extractDir -Recurse -Filter "SpireAdvisor.dll" | Select-Object -First 1
     if (-not $dllFile) {
-        throw "Invalid SpireAdvisor archive: SpireAdvisor.dll not found inside $ZipPath"
+        throw "Invalid SpireAdvisor archive: SpireAdvisor.dll not found inside $zip_path"
     }
     $sourceModDir = $dllFile.DirectoryName
     if (-not (Test-Path (Join-Path $sourceModDir "SpireAdvisor.json"))) {
         throw "Invalid SpireAdvisor archive: SpireAdvisor.json missing next to SpireAdvisor.dll"
     }
 
-    $modsRoot = Join-Path $GameRoot "mods"
+    $modsRoot = Join-Path $game_root "mods"
     if (-not (Test-Path $modsRoot)) { New-Item -ItemType Directory -Force -Path $modsRoot | Out-Null }
     $targetModDir = Join-Path $modsRoot "SpireAdvisor"
 
-    $backupDir = Join-Path $WorkDir "mod_backup"
+    $backupDir = Join-Path $work_dir "mod_backup"
     New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
     $savedCfg = $null
     $savedModels = $null
@@ -439,60 +499,60 @@ function Install-ModFromZip {
 }
 
 function Install-WeightsFromLocal {
-    param([string]$LocalPath, [string]$TargetModelsDir, [string]$WorkDir)
-    if (-not (Test-Path $LocalPath)) {
-        throw "Local weights path not found: $LocalPath"
+    param([string]$local_path, [string]$target_models_dir, [string]$work_dir)
+    if (-not (Test-Path $local_path)) {
+        throw "Local weights path not found: $local_path"
     }
-    New-Item -ItemType Directory -Force -Path $TargetModelsDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $target_models_dir | Out-Null
 
-    $item = Get-Item $LocalPath
+    $item = Get-Item $local_path
     if ($item.PSIsContainer) {
-        $pts = Get-ChildItem -Path $LocalPath -Filter "*.pt"
-        if (-not $pts) { throw "No .pt files found in $LocalPath" }
+        $pts = Get-ChildItem -Path $local_path -Filter "*.pt"
+        if (-not $pts) { throw "No .pt files found in $local_path" }
         foreach ($pt in $pts) {
-            Copy-Item -Force $pt.FullName (Join-Path $TargetModelsDir $pt.Name)
+            Copy-Item -Force $pt.FullName (Join-Path $target_models_dir $pt.Name)
             Write-Ok "Copied $($pt.Name)"
         }
     } elseif ($item.Extension -eq ".zip") {
-        $wExtract = Join-Path $WorkDir "weights_extract"
+        $wExtract = Join-Path $work_dir "weights_extract"
         if (Test-Path $wExtract) { Remove-Item -Recurse -Force $wExtract }
-        Expand-Archive -Path $LocalPath -DestinationPath $wExtract -Force
+        Expand-Archive -Path $local_path -DestinationPath $wExtract -Force
         $pts = Get-ChildItem -Path $wExtract -Recurse -Filter "*.pt"
-        if (-not $pts) { throw "No .pt files found inside $LocalPath" }
+        if (-not $pts) { throw "No .pt files found inside $local_path" }
         foreach ($pt in $pts) {
-            Copy-Item -Force $pt.FullName (Join-Path $TargetModelsDir $pt.Name)
+            Copy-Item -Force $pt.FullName (Join-Path $target_models_dir $pt.Name)
             Write-Ok "Installed $($pt.Name)"
         }
     } elseif ($item.Extension -eq ".pt") {
-        Copy-Item -Force $item.FullName (Join-Path $TargetModelsDir $item.Name)
+        Copy-Item -Force $item.FullName (Join-Path $target_models_dir $item.Name)
         Write-Ok "Copied $($item.Name)"
     } else {
-        throw "Unsupported -LocalWeightsPath format (expected .zip, .pt, or folder): $LocalPath"
+        throw "Unsupported -localweightspath format (expected .zip, .pt, or folder): $local_path"
     }
 }
 
 # ==================== Main ====================
-$resolvedModelsDir = if ($ModelsDir) { $ModelsDir } else { Join-Path $env:LOCALAPPDATA "SpireAdvisor\models" }
+$resolvedModelsDir = if ($modelsdir) { $modelsdir } else { Join-Path $env:LOCALAPPDATA "SpireAdvisor\models" }
 
 Write-Step (T "locating_game")
-$resolvedGameDir = Find-Sts2GameDir -ExplicitDir $GameDir
+$resolvedGameDir = Find-Sts2GameDir -explicit_dir $gamedir
 Write-Ok (T "game_dir" @($resolvedGameDir))
 
-if ($Uninstall) {
-    Invoke-Uninstall -GameRoot $resolvedGameDir -TargetModelsDir $resolvedModelsDir -Purge:$PurgeData
+if ($uninstall) {
+    Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata
     return
 }
 
-$normalizedRoles = @($Roles | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+$normalizedRoles = @($roles | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
 
 $advRelease = $null
 $advAsset = $null
 $targetModVersion = $null
 $expectedGameVer = "v0.114.0"
 
-if (-not $LocalAdvisorZip) {
+if (-not $localadvisorzip) {
     Write-Step (T "checking_release")
-    $advRelease = Get-GitHubRelease -Repo "YuuLuo/spire-advisor" -Tag $AdvisorTag
+    $advRelease = Get-GitHubRelease -repo "YuuLuo/spire-advisor" -tag $advisortag -explicit_mirror $mirror
     $advAsset = $advRelease.assets | Where-Object { $_.name -match '^SpireAdvisor-v.*-STS2-.*\.zip$' } | Select-Object -First 1
     if (-not $advAsset) {
         throw "Could not find SpireAdvisor release zip asset in $($advRelease.tag_name)."
@@ -504,28 +564,28 @@ if (-not $LocalAdvisorZip) {
         $targetModVersion = $advRelease.tag_name.TrimStart('v')
     }
 } else {
-    if (-not (Test-Path $LocalAdvisorZip)) { throw "LocalAdvisorZip not found: $LocalAdvisorZip" }
-    $leaf = Split-Path -Leaf $LocalAdvisorZip
+    if (-not (Test-Path $localadvisorzip)) { throw "localadvisorzip not found: $localadvisorzip" }
+    $leaf = Split-Path -Leaf $localadvisorzip
     if ($leaf -match 'SpireAdvisor-v([^-]+)-STS2-(v\d+\.\d+\.\d+)') {
         $targetModVersion = $Matches[1]
         $expectedGameVer = $Matches[2]
     }
 }
 
-Assert-GameVersion -GameRoot $resolvedGameDir -ExpectedVersion $expectedGameVer
+Assert-GameVersion -game_root $resolvedGameDir -expected_version $expectedGameVer
 
 $netRelease = $null
-if ((-not ($normalizedRoles -contains "none")) -and (-not $LocalWeightsPath)) {
-    $netRelease = Get-GitHubRelease -Repo "YuuLuo/spirenet" -Tag $WeightsTag
+if ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath)) {
+    $netRelease = Get-GitHubRelease -repo "YuuLuo/spirenet" -tag $weightstag -explicit_mirror $mirror
 }
 
-$modOk = Test-ModUpToDate -GameRoot $resolvedGameDir -ExpectedModVersion $targetModVersion
-$weightsOk = if ($LocalWeightsPath) { $false } elseif ($normalizedRoles -contains "none") { $true } else {
-    Test-WeightsUpToDate -TargetModelsDir $resolvedModelsDir -NormalizedRoles $normalizedRoles -NetRelease $netRelease
+$modOk = Test-ModUpToDate -game_root $resolvedGameDir -expected_mod_version $targetModVersion
+$weightsOk = if ($localweightspath) { $false } elseif ($normalizedRoles -contains "none") { $true } else {
+    Test-WeightsUpToDate -target_models_dir $resolvedModelsDir -normalized_roles $normalizedRoles -net_release $netRelease
 }
 
-if ((-not $Force) -and $modOk -and $weightsOk) {
-    if ($Yes) {
+if ((-not $force) -and $modOk -and $weightsOk) {
+    if ($yes) {
         Write-Ok (T "mod_up_to_date" @($targetModVersion))
         if (-not ($normalizedRoles -contains "none")) { Write-Ok (T "weights_up_to_date") }
         return
@@ -539,8 +599,8 @@ if ((-not $Force) -and $modOk -and $weightsOk) {
     if (-not $choice) { $choice = "1" }
     switch ($choice) {
         "1" { Write-Ok (T "menu_keep"); return }
-        "2" { $Force = $true }
-        "3" { Invoke-Uninstall -GameRoot $resolvedGameDir -TargetModelsDir $resolvedModelsDir -Purge:$PurgeData; return }
+        "2" { $force = $true }
+        "3" { Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata; return }
         default { Write-Warn (T "menu_invalid"); return }
     }
 }
@@ -552,41 +612,41 @@ New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
 try {
     # 1. Install or skip Mod
-    if ((-not $Force) -and $modOk) {
+    if ((-not $force) -and $modOk) {
         Write-Ok (T "skip_mod_step" @($targetModVersion))
     } else {
-        if ((Test-Path (Join-Path $resolvedGameDir "mods\SpireAdvisor")) -and (-not $Force)) {
+        if ((Test-Path (Join-Path $resolvedGameDir "mods\SpireAdvisor")) -and (-not $force)) {
             Write-Warn (T "repairing_mod")
         }
-        $advisorZipPath = $LocalAdvisorZip
+        $advisorZipPath = $localadvisorzip
         if (-not $advisorZipPath) {
-            $advSha = Find-Sha256InReleaseBody -Body $advRelease.body -FileName $advAsset.name
+            $advSha = Find-Sha256InReleaseBody -body $advRelease.body -filename $advAsset.name
             $advisorZipPath = Join-Path $cacheDir $advAsset.name
             Write-Step "Downloading $($advAsset.name) ($($advRelease.tag_name))..."
-            Invoke-DownloadWithVerify -Url $advAsset.browser_download_url -DestPath $advisorZipPath -ExpectedSha256 $advSha -MirrorPrefix $Mirror -ForceDownload:$Force
+            Invoke-DownloadWithVerify -url $advAsset.browser_download_url -dest_path $advisorZipPath -expected_sha256 $advSha -explicit_mirror $mirror -force_download:$force
         }
         Write-Step "Installing SpireAdvisor mod..."
-        Install-ModFromZip -ZipPath $advisorZipPath -GameRoot $resolvedGameDir -WorkDir $workDir
+        Install-ModFromZip -zip_path $advisorZipPath -game_root $resolvedGameDir -work_dir $workDir
     }
 
     # 2. Install or skip Weights
     if ($normalizedRoles -contains "none") {
-        Write-Warn "Skipping model weights installation (-Roles none)."
-    } elseif ((-not $Force) -and $weightsOk) {
+        Write-Warn "Skipping model weights installation (-roles none)."
+    } elseif ((-not $force) -and $weightsOk) {
         Write-Ok (T "skip_weights_step")
-    } elseif ($LocalWeightsPath) {
+    } elseif ($localweightspath) {
         Write-Step "Installing model weights from local path..."
-        Install-WeightsFromLocal -LocalPath $LocalWeightsPath -TargetModelsDir $resolvedModelsDir -WorkDir $workDir
+        Install-WeightsFromLocal -local_path $localweightspath -target_models_dir $resolvedModelsDir -work_dir $workDir
     } else {
         New-Item -ItemType Directory -Force -Path $resolvedModelsDir | Out-Null
         if ($normalizedRoles -contains "all") {
             $packAsset = $netRelease.assets | Where-Object { $_.name -match '^STS2-.*\.zip$' } | Select-Object -First 1
             if ($packAsset) {
-                $packSha = Find-Sha256InReleaseBody -Body $netRelease.body -FileName $packAsset.name
+                $packSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $packAsset.name
                 $packZipPath = Join-Path $cacheDir $packAsset.name
                 Write-Step "Downloading all-role weights pack $($packAsset.name) ($($netRelease.tag_name))..."
-                Invoke-DownloadWithVerify -Url $packAsset.browser_download_url -DestPath $packZipPath -ExpectedSha256 $packSha -MirrorPrefix $Mirror -ForceDownload:$Force
-                Install-WeightsFromLocal -LocalPath $packZipPath -TargetModelsDir $resolvedModelsDir -WorkDir $workDir
+                Invoke-DownloadWithVerify -url $packAsset.browser_download_url -dest_path $packZipPath -expected_sha256 $packSha -explicit_mirror $mirror -force_download:$force
+                Install-WeightsFromLocal -local_path $packZipPath -target_models_dir $resolvedModelsDir -work_dir $workDir
             } else {
                 $normalizedRoles = @("ironclad", "silent", "defect", "regent", "necrobinder", "fool")
             }
@@ -600,10 +660,10 @@ try {
                     Write-Warn "No .pt asset found for role '$role' in $($netRelease.tag_name); skipping."
                     continue
                 }
-                $roleSha = Find-Sha256InReleaseBody -Body $netRelease.body -FileName $roleAsset.name
+                $roleSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $roleAsset.name
                 $destPt = Join-Path $resolvedModelsDir $roleAsset.name
                 Write-Step "Downloading $role weights ($($roleAsset.name))..."
-                Invoke-DownloadWithVerify -Url $roleAsset.browser_download_url -DestPath $destPt -ExpectedSha256 $roleSha -MirrorPrefix $Mirror -ForceDownload:$Force
+                Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -force_download:$force
             }
         }
     }

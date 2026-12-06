@@ -11,10 +11,11 @@
 - **零依赖**：Windows 仅使用系统自带 PowerShell 5.1；macOS / Linux 使用 POSIX `sh` + `curl`。
 - **自动定位游戏目录**：Windows 自动读取 Steam 注册表与 `libraryfolders.vdf` 遍历多盘符库目录；macOS/Linux 检查默认 Steam 路径。
 - **游戏版本强校验**：安装前核对 `release_info.json`（如 `v0.114.0`），不匹配时中止安装，避免版本错配导致闪退。
-- **断点续传与 SHA-256 校验**：优先调用 `curl -C -` 断点续传，并从 Release 说明自动提取 SHA-256 校验文件完整性；支持 `-Mirror` 镜像前缀加速且不牺牲校验安全性。
+- **断点续传与多镜像自动容灾**：优先调用 `curl -C -` 断点续传并校验 SHA-256；直连 GitHub API 或下载失败时，自动轮询内置中国大陆加速镜像（`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`），也支持通过 `-mirror` 手动指定前缀。
 - **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），大幅减少下载体积。
 - **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件与版本号、核对权重 SHA-256。若文件缺损或有新版则自动修复/升级；若已是最新，交互模式下提供 `1/2/3` 菜单（保持现状 / 强制修复重装 / 卸载），零命令行基础也能直接操作。
-- **自动双语提示**：根据系统语言自动切换中文 / 英文提示（也可用 `-Lang zh|en` 手动指定）。
+- **自动双语提示**：根据系统语言自动切换中文 / 英文提示（也可用 `-lang zh|en` 手动指定）。
+- **纯小写参数**：所有命令行参数统一为纯小写，无需区分大小写。
 
 ---
 
@@ -32,19 +33,19 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 
 ```powershell
 # 只安装铁甲战士与静默猎手权重
-.\install.ps1 -Roles ironclad,silent
+.\install.ps1 -roles ironclad,silent
 
-# 使用 GitHub 下载镜像加速（仍会校验官方 SHA-256）
-.\install.ps1 -Mirror "https://gh-proxy.com/"
+# 使用指定的 GitHub 下载镜像加速（未指定时直连失败会自动切换内置镜像）
+.\install.ps1 -mirror "https://gh-proxy.com/"
 
 # 手动指定游戏目录
-.\install.ps1 -GameDir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
+.\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
 
 # 使用本地已下载好的离线包安装
-.\install.ps1 -LocalAdvisorZip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -LocalWeightsPath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
+.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
 
-# 卸载 Mod（保留权重与配置；加 -PurgeData 可一并清理 %LOCALAPPDATA%\SpireAdvisor）
-.\install.ps1 -Uninstall
+# 卸载 Mod（保留权重与配置；加 -purgedata 可一并清理 %LOCALAPPDATA%\SpireAdvisor）
+.\install.ps1 -uninstall
 ```
 
 ### macOS / Linux
@@ -61,20 +62,20 @@ curl -fsSL https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `-GameDir` | 自动探测 | 手动指定《杀戮尖塔2》安装目录 |
-| `-ModelsDir` | `%LOCALAPPDATA%\SpireAdvisor\models` | 指定 `.pt` 模型存放目录 |
-| `-Roles` | `all` | `all`、`none`（不装权重），或逗号分隔角色：`ironclad,silent,defect,regent,necrobinder,fool` |
-| `-AdvisorTag` | `latest` | 指定 `spire-advisor` Release 标签（如 `v1.7.4`） |
-| `-WeightsTag` | `latest` | 指定 `spirenet` Release 标签（如 `v2.2`） |
-| `-Mirror` | 空 | 可选 GitHub 下载加速前缀（如 `https://gh-proxy.com/`） |
-| `-LocalAdvisorZip` | 空 | 离线安装时指定本地 Mod 压缩包 |
-| `-LocalWeightsPath` | 空 | 离线安装时指定本地权重压缩包、`.pt` 文件或目录 |
-| `-Lang` | 自动检测 | 界面提示语言（`zh` 或 `en`） |
-| `-Force` | `$false` | 强制重新下载并覆盖安装（即使已是最新版本） |
-| `-SkipVersionCheck` | `$false` | 跳过 `release_info.json` 版本检查 |
-| `-Uninstall` | `$false` | 卸载 `mods\SpireAdvisor` |
-| `-PurgeData` | `$false` | 配合 `-Uninstall` 一并删除 `%LOCALAPPDATA%\SpireAdvisor` |
-| `-Yes` | `$false` | 非交互模式（自动探测失败时直接报错） |
+| `-gamedir` | 自动探测 | 手动指定《杀戮尖塔2》安装目录 |
+| `-modelsdir` | `%LOCALAPPDATA%\SpireAdvisor\models` | 指定 `.pt` 模型存放目录 |
+| `-roles` | `all` | `all`、`none`（不装权重），或逗号分隔角色：`ironclad,silent,defect,regent,necrobinder,fool` |
+| `-advisortag` | `latest` | 指定 `spire-advisor` Release 标签（如 `v1.7.4`） |
+| `-weightstag` | `latest` | 指定 `spirenet` Release 标签（如 `v2.2`） |
+| `-mirror` | 自动容灾 | 指定 GitHub 下载镜像前缀（留空时直连失败会自动切换内置镜像） |
+| `-localadvisorzip` | 空 | 离线安装时指定本地 Mod 压缩包 |
+| `-localweightspath` | 空 | 离线安装时指定本地权重压缩包、`.pt` 文件或目录 |
+| `-lang` | 自动检测 | 界面提示语言（`zh` 或 `en`） |
+| `-force` | `$false` | 强制重新下载并覆盖安装（即使已是最新版本） |
+| `-skipversioncheck` | `$false` | 跳过 `release_info.json` 版本检查 |
+| `-uninstall` | `$false` | 卸载 `mods\SpireAdvisor` |
+| `-purgedata` | `$false` | 配合 `-uninstall` 一并删除 `%LOCALAPPDATA%\SpireAdvisor` |
+| `-yes` | `$false` | 非交互模式（自动探测失败时直接报错） |
 
 ---
 

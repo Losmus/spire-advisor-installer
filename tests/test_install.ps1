@@ -41,7 +41,7 @@ try {
 
     # Test 1: Fresh offline install (en)
     Write-Host "[Test 1] Fresh offline install..."
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -LocalAdvisorZip $advZip -LocalWeightsPath $wZip -Lang en -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -localweightspath $wZip -lang en -yes
     Assert-True (Test-Path (Join-Path $gameDir "mods\SpireAdvisor\SpireAdvisor.dll")) "SpireAdvisor.dll installed"
     Assert-True (Test-Path (Join-Path $modelsDir "IRONCLAD-test.pt")) "IRONCLAD-test.pt installed"
     Assert-True (Test-Path (Join-Path $modelsDir "SILENT-test.pt")) "SILENT-test.pt installed"
@@ -54,10 +54,10 @@ try {
     Set-Content -Path (Join-Path $gameDir "mods\SpireAdvisor\models\custom.pt") -Value "keep-me"
     Set-Content -Path (Join-Path $gameDir "mods\SpireAdvisor\sentinel.txt") -Value "skip-check"
 
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -LocalAdvisorZip $advZip -Roles none -Lang zh -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -roles none -lang zh -yes
     Assert-True (Test-Path (Join-Path $gameDir "mods\SpireAdvisor\sentinel.txt")) "Up-to-date mod skipped reinstall"
 
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -LocalAdvisorZip $advZip -Roles none -Force -Lang en -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -roles none -force -lang en -yes
     Assert-True (-not (Test-Path (Join-Path $gameDir "mods\SpireAdvisor\sentinel.txt"))) "-Force reinstalled mod"
     $cfg = Get-Content (Join-Path $gameDir "mods\SpireAdvisor\SpireAdvisor.config.json") -Raw
     Assert-True ($cfg -match '99') "Existing config preserved on -Force"
@@ -66,7 +66,7 @@ try {
     # Test 3: Broken install auto-repair (missing core file)
     Write-Host "[Test 3] Broken install auto-repair..."
     Remove-Item -Force (Join-Path $gameDir "mods\SpireAdvisor\server\advisor_server.py")
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -LocalAdvisorZip $advZip -Roles none -Lang zh -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -roles none -lang zh -yes
     Assert-True (Test-Path (Join-Path $gameDir "mods\SpireAdvisor\server\advisor_server.py")) "Missing core file repaired automatically"
 
     # Test 4: Game version mismatch rejected
@@ -74,7 +74,7 @@ try {
     Set-Content -Path (Join-Path $gameDir "release_info.json") -Value '{"version":"v0.999.0","commit":"deadbeef"}'
     $failed = $false
     try {
-        & $installer -GameDir $gameDir -ModelsDir $modelsDir -LocalAdvisorZip $advZip -Roles none -Yes
+        & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -roles none -yes
     } catch {
         $failed = $true
     }
@@ -82,12 +82,12 @@ try {
 
     # Test 5: Uninstall keeps data by default, -PurgeData removes it
     Write-Host "[Test 5] Uninstall & PurgeData..."
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -Uninstall -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -uninstall -yes
     Assert-True (-not (Test-Path (Join-Path $gameDir "mods\SpireAdvisor"))) "Mod removed"
-    Assert-True (Test-Path (Join-Path $modelsDir "IRONCLAD-test.pt")) "Models kept without -PurgeData"
+    Assert-True (Test-Path (Join-Path $modelsDir "IRONCLAD-test.pt")) "Models kept without -purgedata"
     Assert-True (Test-Path (Join-Path $otherMod "keep.txt")) "OtherMod still untouched"
 
-    & $installer -GameDir $gameDir -ModelsDir $modelsDir -Uninstall -PurgeData -Yes
+    & $installer -gamedir $gameDir -modelsdir $modelsDir -uninstall -purgedata -yes
     Assert-True (-not (Test-Path $appData)) "AppData purged with -PurgeData"
 
     Write-Host ""

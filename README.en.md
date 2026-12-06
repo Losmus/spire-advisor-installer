@@ -11,10 +11,11 @@ No need to clone this repository or upstream sources — it fetches official pre
 - **Zero dependencies**: Windows uses built-in PowerShell 5.1; macOS / Linux uses POSIX `sh` + `curl`.
 - **Automatic game detection**: Windows reads the Steam registry and parses `libraryfolders.vdf` across all Steam libraries; macOS / Linux checks standard Steam paths.
 - **Strict game version check**: Verifies `release_info.json` (e.g. `v0.114.0`) before installing to prevent version-mismatch crashes.
-- **Resumable downloads & SHA-256 verification**: Uses `curl -C -` for resumable downloads and extracts SHA-256 checksums from Release notes; supports an optional `-Mirror` prefix without sacrificing checksum verification.
+- **Resumable downloads & automatic mirror failover**: Uses `curl -C -` with SHA-256 verification; automatically falls back through built-in GitHub mirrors (`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`) if direct GitHub access fails, or accepts a custom `-mirror` prefix.
 - **Role-selective weights**: Install the all-in-one 6-role pack (`all`) or only specific characters (e.g. `ironclad,silent`) to save bandwidth.
 - **Smart integrity check & non-destructive updates**: Checks local mod core files, version, and weights SHA-256. Repairs broken installs or upgrades outdated versions automatically; when already up to date, shows a simple `1/2/3` menu (keep / force repair / uninstall) for non-technical players, while preserving `SpireAdvisor.config.json`, mod-local `models/`, and other mods.
-- **Automatic bilingual UI**: Automatically displays Chinese or English prompts based on OS locale (or override with `-Lang zh|en`).
+- **Automatic bilingual UI**: Automatically displays Chinese or English prompts based on OS locale (or override with `-lang zh|en`).
+- **All-lowercase CLI options**: Every parameter name is lowercase for effortless typing.
 
 ---
 
@@ -32,19 +33,19 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 
 ```powershell
 # Install only Ironclad and Silent weights
-.\install.ps1 -Roles ironclad,silent
+.\install.ps1 -roles ironclad,silent
 
-# Use a GitHub download mirror prefix (official SHA-256 is still verified)
-.\install.ps1 -Mirror "https://gh-proxy.com/"
+# Use a custom GitHub download mirror prefix (auto-failover is used when omitted)
+.\install.ps1 -mirror "https://gh-proxy.com/"
 
 # Specify game directory manually
-.\install.ps1 -GameDir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
+.\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
 
 # Offline install from locally downloaded archives
-.\install.ps1 -LocalAdvisorZip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -LocalWeightsPath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
+.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
 
-# Uninstall mod (keeps weights & config; add -PurgeData to also remove %LOCALAPPDATA%\SpireAdvisor)
-.\install.ps1 -Uninstall
+# Uninstall mod (keeps weights & config; add -purgedata to also remove %LOCALAPPDATA%\SpireAdvisor)
+.\install.ps1 -uninstall
 ```
 
 ### macOS / Linux
@@ -61,20 +62,20 @@ Common options: `--game-dir`, `--roles ironclad,silent`, `--mirror <prefix>`, `-
 
 | Option | Default | Description |
 |---|---|---|
-| `-GameDir` | Auto-detect | Explicit path to *Slay the Spire 2* install directory |
-| `-ModelsDir` | `%LOCALAPPDATA%\SpireAdvisor\models` | Target directory for `.pt` model weights |
-| `-Roles` | `all` | `all`, `none` (skip weights), or comma-separated: `ironclad,silent,defect,regent,necrobinder,fool` |
-| `-AdvisorTag` | `latest` | `spire-advisor` Release tag (e.g. `v1.7.4`) |
-| `-WeightsTag` | `latest` | `spirenet` Release tag (e.g. `v2.2`) |
-| `-Mirror` | Empty | Optional GitHub download mirror prefix (e.g. `https://gh-proxy.com/`) |
-| `-LocalAdvisorZip` | Empty | Local SpireAdvisor release zip for offline install |
-| `-LocalWeightsPath` | Empty | Local weights zip, `.pt` file, or folder for offline install |
-| `-Lang` | Auto-detect | Prompt language (`zh` or `en`) |
-| `-Force` | `$false` | Force reinstall / redownload even if already up to date |
-| `-SkipVersionCheck` | `$false` | Skip `release_info.json` version verification |
-| `-Uninstall` | `$false` | Uninstall `mods\SpireAdvisor` |
-| `-PurgeData` | `$false` | With `-Uninstall`, also remove `%LOCALAPPDATA%\SpireAdvisor` |
-| `-Yes` | `$false` | Non-interactive mode (fail instead of prompting if auto-detect fails) |
+| `-gamedir` | Auto-detect | Explicit path to *Slay the Spire 2* install directory |
+| `-modelsdir` | `%LOCALAPPDATA%\SpireAdvisor\models` | Target directory for `.pt` model weights |
+| `-roles` | `all` | `all`, `none` (skip weights), or comma-separated: `ironclad,silent,defect,regent,necrobinder,fool` |
+| `-advisortag` | `latest` | `spire-advisor` Release tag (e.g. `v1.7.4`) |
+| `-weightstag` | `latest` | `spirenet` Release tag (e.g. `v2.2`) |
+| `-mirror` | Auto-failover | Custom GitHub mirror prefix (auto-tries built-in mirrors when empty) |
+| `-localadvisorzip` | Empty | Local SpireAdvisor release zip for offline install |
+| `-localweightspath` | Empty | Local weights zip, `.pt` file, or folder for offline install |
+| `-lang` | Auto-detect | Prompt language (`zh` or `en`) |
+| `-force` | `$false` | Force reinstall / redownload even if already up to date |
+| `-skipversioncheck` | `$false` | Skip `release_info.json` version verification |
+| `-uninstall` | `$false` | Uninstall `mods\SpireAdvisor` |
+| `-purgedata` | `$false` | With `-uninstall`, also remove `%LOCALAPPDATA%\SpireAdvisor` |
+| `-yes` | `$false` | Non-interactive mode (fail instead of prompting if auto-detect fails) |
 
 ---
 
