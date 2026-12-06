@@ -12,9 +12,12 @@ WEIGHTS_TAG="latest"
 MIRROR=""
 LOCAL_ADVISOR_ZIP=""
 LOCAL_WEIGHTS_PATH=""
+LANG_OPT=""
+FORCE=0
 SKIP_VERSION_CHECK=0
 UNINSTALL=0
 PURGE_DATA=0
+YES=0
 
 usage() {
     cat <<'EOF'
@@ -29,9 +32,12 @@ Options:
   --mirror PREFIX          Optional GitHub download mirror prefix (e.g. https://gh-proxy.com/)
   --local-advisor-zip PATH Offline SpireAdvisor release zip
   --local-weights PATH     Offline weights zip, .pt file, or folder
+  --lang zh|en             UI language (default: auto-detect)
+  --force                  Force reinstall / redownload even if already up to date
   --skip-version-check     Skip release_info.json version verification
   --uninstall              Uninstall SpireAdvisor mod
   --purge-data             With --uninstall, also remove models/config directory
+  -y, --yes                Non-interactive mode
   -h, --help               Show this help
 EOF
 }
@@ -46,15 +52,74 @@ while [ $# -gt 0 ]; do
         --mirror) MIRROR="$2"; shift 2 ;;
         --local-advisor-zip) LOCAL_ADVISOR_ZIP="$2"; shift 2 ;;
         --local-weights) LOCAL_WEIGHTS_PATH="$2"; shift 2 ;;
+        --lang) LANG_OPT="$2"; shift 2 ;;
+        --force) FORCE=1; shift 1 ;;
         --skip-version-check) SKIP_VERSION_CHECK=1; shift 1 ;;
         --uninstall) UNINSTALL=1; shift 1 ;;
         --purge-data) PURGE_DATA=1; shift 1 ;;
+        -y|--yes) YES=1; shift 1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
 OS_NAME=$(uname -s)
+
+resolve_lang() {
+    if [ "$LANG_OPT" = "zh" ] || [ "$LANG_OPT" = "en" ]; then
+        printf '%s' "$LANG_OPT"
+        return
+    fi
+    locale_val="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    case "$locale_val" in
+        zh*|ZH*) printf 'zh'; return ;;
+    esac
+    if [ "$OS_NAME" = "Darwin" ] && command -v defaults >/dev/null 2>&1; then
+        apple_lang=$(defaults read -g AppleLanguages 2>/dev/null | tr -d ' \n()' | cut -d',' -f1 || true)
+        case "$apple_lang" in
+            \"zh*|zh*) printf 'zh'; return ;;
+        esac
+    fi
+    printf 'en'
+}
+
+UI_LANG=$(resolve_lang)
+
+msg() {
+    key="$1"
+    if [ "$UI_LANG" = "zh" ]; then
+        case "$key" in
+            already_installed) printf '检测到 SpireAdvisor (%s) 及模型权重均已安装且是最新版：\n' "${2:-}" ;;
+            menu_1) printf '  [1] 保持现状并退出（推荐，直接按回车即可）\n' ;;
+            menu_2) printf '  [2] 强制重新安装 / 修复（如遇异常或闪退可选此项）\n' ;;
+            menu_3) printf '  [3] 卸载 SpireAdvisor\n' ;;
+            menu_prompt) printf '请输入选项 [1-3，默认 1]: ' ;;
+            menu_keep) printf '[OK] 已保持现状，未做改动。\n' ;;
+            menu_invalid) printf '[WARN] 无效选项，已退出。\n' ;;
+            mod_up_to_date) printf '[OK] Mod 已是最新版本 (%s) 且文件完整。\n' "${2:-}" ;;
+            skip_mod) printf '[OK] 跳过 Mod 覆盖（已是最新 %s）。\n' "${2:-}" ;;
+            skip_weights) printf '[OK] 跳过权重下载（本地 .pt 均已通过校验）。\n' ;;
+            repairing_mod) printf '[WARN] 检测到本地 Mod 文件不完整或版本过旧，将自动修复/升级...\n' ;;
+            uninstall_done) printf '[OK] SpireAdvisor 已卸载。\n' ;;
+        esac
+    else
+        case "$key" in
+            already_installed) printf 'SpireAdvisor (%s) and model weights are already installed and up to date:\n' "${2:-}" ;;
+            menu_1) printf '  [1] Keep current installation and exit (recommended, press Enter)\n' ;;
+            menu_2) printf '  [2] Force reinstall / repair (choose this if experiencing issues)\n' ;;
+            menu_3) printf '  [3] Uninstall SpireAdvisor\n' ;;
+            menu_prompt) printf 'Choose an option [1-3, default 1]: ' ;;
+            menu_keep) printf '[OK] Kept existing installation without changes.\n' ;;
+            menu_invalid) printf '[WARN] Invalid choice, exiting.\n' ;;
+            mod_up_to_date) printf '[OK] Mod is already up to date (%s) and intact.\n' "${2:-}" ;;
+            skip_mod) printf '[OK] Skipped mod reinstall (already on %s).\n' "${2:-}" ;;
+            skip_weights) printf '[OK] Skipped weights download (all local .pt files verified).\n' ;;
+            repairing_mod) printf '[WARN] Detected incomplete or outdated local mod files; repairing/upgrading...\n' ;;
+            uninstall_done) printf '[OK] SpireAdvisor uninstalled.\n' ;;
+        esac
+    fi
+}
+
 if [ -z "$MODELS_DIR" ]; then
     if [ "$OS_NAME" = "Darwin" ]; then
         MODELS_DIR="$HOME/Library/Application Support/SpireAdvisor/models"
@@ -108,7 +173,7 @@ else
     RELEASE_INFO="$GAME_ROOT/release_info.json"
 fi
 
-if [ "$UNINSTALL" -eq 1 ]; then
+do_uninstall() {
     TARGET_MOD="$MODS_DIR/SpireAdvisor"
     if [ -d "$TARGET_MOD" ]; then
         rm -rf -- "$TARGET_MOD"
@@ -120,6 +185,11 @@ if [ "$UNINSTALL" -eq 1 ]; then
         rm -rf -- "$(dirname "$MODELS_DIR")"
         echo "[OK] Purged $(dirname "$MODELS_DIR")"
     fi
+    msg uninstall_done
+}
+
+if [ "$UNINSTALL" -eq 1 ]; then
+    do_uninstall
     exit 0
 fi
 
@@ -140,12 +210,15 @@ download_with_verify() {
     if [ -n "$MIRROR" ]; then
         url="${MIRROR%/}/$url"
     fi
-    if [ -f "$dest" ] && [ -n "$expected_sha" ]; then
+    if [ "$FORCE" -eq 0 ] && [ -f "$dest" ] && [ -n "$expected_sha" ]; then
         actual=$(sha256_file "$dest")
         if [ "$actual" = "$expected_sha" ]; then
             echo "[OK] Cached file verified: $(basename "$dest")"
             return
         fi
+    fi
+    if [ "$FORCE" -eq 1 ]; then
+        rm -f -- "$dest"
     fi
     curl -fL -C - --retry 5 --retry-delay 3 -o "$dest" "$url" || {
         rm -f -- "$dest"
@@ -179,9 +252,60 @@ check_game_version() {
     echo "[OK] Game version verified: $expected"
 }
 
-# Resolve SpireAdvisor zip
+check_mod_up_to_date() {
+    expected_ver="$1"
+    target_mod="$MODS_DIR/SpireAdvisor"
+    for rel in "SpireAdvisor.dll" "SpireAdvisor.json" "server/advisor_server.py" "vocab/vocab.json"; do
+        [ -f "$target_mod/$rel" ] || return 1
+    done
+    [ -n "$expected_ver" ] || return 0
+    local_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "$target_mod/SpireAdvisor.json" | head -n1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/')
+    [ "$local_ver" = "${expected_ver#v}" ]
+}
+
+check_weights_up_to_date() {
+    net_json="$1"
+    [ "$ROLES" = "none" ] && return 0
+    [ -d "$MODELS_DIR" ] || return 1
+    # Extract "<64-hex> <file>.pt" pairs from release body
+    pt_list="$WORK_DIR/pt_checksums.txt"
+    grep -Eo '[0-9a-fA-F]{64}[[:space:]]+[^[:space:]`"]+\.pt' "$net_json" | awk '{print tolower($1), $2}' > "$pt_list" || true
+    [ -s "$pt_list" ] || return 1
+
+    if [ "$ROLES" = "all" ]; then
+        while read -r sha fname; do
+            [ -f "$MODELS_DIR/$fname" ] || return 1
+            actual=$(sha256_file "$MODELS_DIR/$fname")
+            [ "$actual" = "$sha" ] || return 1
+        done < "$pt_list"
+        return 0
+    else
+        OLD_IFS="$IFS"
+        IFS=','
+        for role in $ROLES; do
+            IFS="$OLD_IFS"
+            PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
+            line=$(grep -E " ${PREFIX}-" "$pt_list" | head -n1 || true)
+            [ -n "$line" ] || { IFS="$OLD_IFS"; return 1; }
+            sha=$(printf '%s' "$line" | awk '{print $1}')
+            fname=$(printf '%s' "$line" | awk '{print $2}')
+            [ -f "$MODELS_DIR/$fname" ] || { IFS="$OLD_IFS"; return 1; }
+            actual=$(sha256_file "$MODELS_DIR/$fname")
+            [ "$actual" = "$sha" ] || { IFS="$OLD_IFS"; return 1; }
+        done
+        IFS="$OLD_IFS"
+        return 0
+    fi
+}
+
+# Resolve SpireAdvisor release info
 ADVISOR_ZIP="$LOCAL_ADVISOR_ZIP"
 EXPECTED_VER="v0.114.0"
+TARGET_MOD_VER=""
+ADV_URL=""
+ADV_NAME=""
+ADV_SHA=""
+
 if [ -z "$ADVISOR_ZIP" ]; then
     if [ "$ADVISOR_TAG" = "latest" ]; then
         API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/latest"
@@ -196,76 +320,126 @@ if [ -z "$ADVISOR_ZIP" ]; then
         exit 1
     fi
     ADV_NAME=$(basename "$ADV_URL")
+    TARGET_MOD_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     EXPECTED_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
     [ -n "$EXPECTED_VER" ] || EXPECTED_VER="v0.114.0"
-    check_game_version "$EXPECTED_VER"
     ADV_SHA=$(grep -E "$ADV_NAME" "$ADV_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
     ADVISOR_ZIP="$CACHE_DIR/$ADV_NAME"
-    download_with_verify "$ADV_URL" "$ADVISOR_ZIP" "$ADV_SHA"
 else
-    check_game_version "$EXPECTED_VER"
+    TARGET_MOD_VER=$(basename "$ADVISOR_ZIP" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
+    VER_MATCH=$(basename "$ADVISOR_ZIP" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
+    [ -n "$VER_MATCH" ] && EXPECTED_VER="$VER_MATCH"
 fi
 
-# Extract and install mod preserving config & models
-ADV_EXTRACT="$WORK_DIR/adv_extract"
-mkdir -p -- "$ADV_EXTRACT"
-unzip -q "$ADVISOR_ZIP" -d "$ADV_EXTRACT"
-DLL_PATH=$(find "$ADV_EXTRACT" -name "SpireAdvisor.dll" | head -n1)
-if [ -z "$DLL_PATH" ]; then
-    echo "Error: SpireAdvisor.dll not found in $ADVISOR_ZIP" >&2
-    exit 1
-fi
-SRC_MOD=$(dirname "$DLL_PATH")
-TARGET_MOD="$MODS_DIR/SpireAdvisor"
-mkdir -p -- "$MODS_DIR"
+check_game_version "$EXPECTED_VER"
 
-SAVED_CFG=""
-SAVED_MODELS=""
-if [ -f "$TARGET_MOD/SpireAdvisor.config.json" ]; then
-    SAVED_CFG="$WORK_DIR/SpireAdvisor.config.json"
-    cp -p -- "$TARGET_MOD/SpireAdvisor.config.json" "$SAVED_CFG"
-fi
-if [ -d "$TARGET_MOD/models" ]; then
-    SAVED_MODELS="$WORK_DIR/saved_models"
-    mv -- "$TARGET_MOD/models" "$SAVED_MODELS"
-fi
-
-rm -rf -- "$TARGET_MOD"
-mkdir -p -- "$TARGET_MOD"
-cp -R -- "$SRC_MOD/." "$TARGET_MOD/"
-
-if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
-    cp -p -- "$SAVED_CFG" "$TARGET_MOD/SpireAdvisor.config.json"
-fi
-if [ -n "$SAVED_MODELS" ] && [ -d "$SAVED_MODELS" ]; then
-    rm -rf -- "$TARGET_MOD/models"
-    mv -- "$SAVED_MODELS" "$TARGET_MOD/models"
-fi
-echo "[OK] Installed SpireAdvisor into $TARGET_MOD"
-
-# Weights
-if [ "$ROLES" != "none" ]; then
-    mkdir -p -- "$MODELS_DIR"
-    if [ -n "$LOCAL_WEIGHTS_PATH" ]; then
-        if [ -d "$LOCAL_WEIGHTS_PATH" ]; then
-            find "$LOCAL_WEIGHTS_PATH" -maxdepth 1 -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
-        elif [ "${LOCAL_WEIGHTS_PATH%.zip}" != "$LOCAL_WEIGHTS_PATH" ]; then
-            W_EXT="$WORK_DIR/w_extract"
-            mkdir -p -- "$W_EXT"
-            unzip -q "$LOCAL_WEIGHTS_PATH" -d "$W_EXT"
-            find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
-        else
-            cp -f -- "$LOCAL_WEIGHTS_PATH" "$MODELS_DIR/"
-        fi
+NET_JSON="$WORK_DIR/net.json"
+if [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then
+    if [ "$WEIGHTS_TAG" = "latest" ]; then
+        NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/latest"
     else
-        if [ "$WEIGHTS_TAG" = "latest" ]; then
-            NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/latest"
-        else
-            NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/tags/$WEIGHTS_TAG"
-        fi
-        NET_JSON="$WORK_DIR/net.json"
-        fetch_json "$NET_API" > "$NET_JSON"
-        if [ "$ROLES" = "all" ]; then
+        NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/tags/$WEIGHTS_TAG"
+    fi
+    fetch_json "$NET_API" > "$NET_JSON"
+fi
+
+MOD_OK=0
+if check_mod_up_to_date "$TARGET_MOD_VER"; then MOD_OK=1; fi
+
+WEIGHTS_OK=0
+if [ "$ROLES" = "none" ]; then
+    WEIGHTS_OK=1
+elif [ -z "$LOCAL_WEIGHTS_PATH" ] && check_weights_up_to_date "$NET_JSON"; then
+    WEIGHTS_OK=1
+fi
+
+if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
+    if [ "$YES" -eq 1 ]; then
+        msg mod_up_to_date "v$TARGET_MOD_VER"
+        exit 0
+    fi
+    echo ""
+    msg already_installed "v$TARGET_MOD_VER"
+    msg menu_1
+    msg menu_2
+    msg menu_3
+    msg menu_prompt
+    read -r CHOICE || CHOICE="1"
+    [ -n "$CHOICE" ] || CHOICE="1"
+    case "$CHOICE" in
+        1) msg menu_keep; exit 0 ;;
+        2) FORCE=1 ;;
+        3) do_uninstall; exit 0 ;;
+        *) msg menu_invalid; exit 0 ;;
+    esac
+fi
+
+# 1. Install or skip mod
+if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ]; then
+    msg skip_mod "v$TARGET_MOD_VER"
+else
+    if [ -d "$MODS_DIR/SpireAdvisor" ] && [ "$FORCE" -eq 0 ]; then
+        msg repairing_mod
+    fi
+    if [ -z "$LOCAL_ADVISOR_ZIP" ]; then
+        download_with_verify "$ADV_URL" "$ADVISOR_ZIP" "$ADV_SHA"
+    fi
+
+    ADV_EXTRACT="$WORK_DIR/adv_extract"
+    mkdir -p -- "$ADV_EXTRACT"
+    unzip -q "$ADVISOR_ZIP" -d "$ADV_EXTRACT"
+    DLL_PATH=$(find "$ADV_EXTRACT" -name "SpireAdvisor.dll" | head -n1)
+    if [ -z "$DLL_PATH" ]; then
+        echo "Error: SpireAdvisor.dll not found in $ADVISOR_ZIP" >&2
+        exit 1
+    fi
+    SRC_MOD=$(dirname "$DLL_PATH")
+    TARGET_MOD="$MODS_DIR/SpireAdvisor"
+    mkdir -p -- "$MODS_DIR"
+
+    SAVED_CFG=""
+    SAVED_MODELS=""
+    if [ -f "$TARGET_MOD/SpireAdvisor.config.json" ]; then
+        SAVED_CFG="$WORK_DIR/SpireAdvisor.config.json"
+        cp -p -- "$TARGET_MOD/SpireAdvisor.config.json" "$SAVED_CFG"
+    fi
+    if [ -d "$TARGET_MOD/models" ]; then
+        SAVED_MODELS="$WORK_DIR/saved_models"
+        mv -- "$TARGET_MOD/models" "$SAVED_MODELS"
+    fi
+
+    rm -rf -- "$TARGET_MOD"
+    mkdir -p -- "$TARGET_MOD"
+    cp -R -- "$SRC_MOD/." "$TARGET_MOD/"
+
+    if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
+        cp -p -- "$SAVED_CFG" "$TARGET_MOD/SpireAdvisor.config.json"
+    fi
+    if [ -n "$SAVED_MODELS" ] && [ -d "$SAVED_MODELS" ]; then
+        rm -rf -- "$TARGET_MOD/models"
+        mv -- "$SAVED_MODELS" "$TARGET_MOD/models"
+    fi
+    echo "[OK] Installed SpireAdvisor into $TARGET_MOD"
+fi
+
+# 2. Weights
+if [ "$ROLES" != "none" ]; then
+    if [ "$FORCE" -eq 0 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
+        msg skip_weights
+    else
+        mkdir -p -- "$MODELS_DIR"
+        if [ -n "$LOCAL_WEIGHTS_PATH" ]; then
+            if [ -d "$LOCAL_WEIGHTS_PATH" ]; then
+                find "$LOCAL_WEIGHTS_PATH" -maxdepth 1 -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
+            elif [ "${LOCAL_WEIGHTS_PATH%.zip}" != "$LOCAL_WEIGHTS_PATH" ]; then
+                W_EXT="$WORK_DIR/w_extract"
+                mkdir -p -- "$W_EXT"
+                unzip -q "$LOCAL_WEIGHTS_PATH" -d "$W_EXT"
+                find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
+            else
+                cp -f -- "$LOCAL_WEIGHTS_PATH" "$MODELS_DIR/"
+            fi
+        elif [ "$ROLES" = "all" ]; then
             PACK_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
             PACK_NAME=$(basename "$PACK_URL")
             PACK_SHA=$(grep -E "$PACK_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
@@ -292,6 +466,6 @@ if [ "$ROLES" != "none" ]; then
             done
             IFS="$OLD_IFS"
         fi
+        echo "[OK] Weights installed to $MODELS_DIR"
     fi
-    echo "[OK] Weights installed to $MODELS_DIR"
 fi

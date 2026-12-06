@@ -13,7 +13,8 @@
 - **游戏版本强校验**：安装前核对 `release_info.json`（如 `v0.114.0`），不匹配时中止安装，避免版本错配导致闪退。
 - **断点续传与 SHA-256 校验**：优先调用 `curl -C -` 断点续传，并从 Release 说明自动提取 SHA-256 校验文件完整性；支持 `-Mirror` 镜像前缀加速且不牺牲校验安全性。
 - **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），大幅减少下载体积。
-- **无破坏幂等更新**：覆盖 `mods/SpireAdvisor` 时自动保留已有的 `SpireAdvisor.config.json` 与 `models/`，绝不触碰其他 Mod。
+- **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件与版本号、核对权重 SHA-256。若文件缺损或有新版则自动修复/升级；若已是最新，交互模式下提供 `1/2/3` 菜单（保持现状 / 强制修复重装 / 卸载），零命令行基础也能直接操作。
+- **自动双语提示**：根据系统语言自动切换中文 / 英文提示（也可用 `-Lang zh|en` 手动指定）。
 
 ---
 
@@ -68,6 +69,8 @@ curl -fsSL https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main
 | `-Mirror` | 空 | 可选 GitHub 下载加速前缀（如 `https://gh-proxy.com/`） |
 | `-LocalAdvisorZip` | 空 | 离线安装时指定本地 Mod 压缩包 |
 | `-LocalWeightsPath` | 空 | 离线安装时指定本地权重压缩包、`.pt` 文件或目录 |
+| `-Lang` | 自动检测 | 界面提示语言（`zh` 或 `en`） |
+| `-Force` | `$false` | 强制重新下载并覆盖安装（即使已是最新版本） |
 | `-SkipVersionCheck` | `$false` | 跳过 `release_info.json` 版本检查 |
 | `-Uninstall` | `$false` | 卸载 `mods\SpireAdvisor` |
 | `-PurgeData` | `$false` | 配合 `-Uninstall` 一并删除 `%LOCALAPPDATA%\SpireAdvisor` |

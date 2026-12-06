@@ -13,7 +13,8 @@ No need to clone this repository or upstream sources — it fetches official pre
 - **Strict game version check**: Verifies `release_info.json` (e.g. `v0.114.0`) before installing to prevent version-mismatch crashes.
 - **Resumable downloads & SHA-256 verification**: Uses `curl -C -` for resumable downloads and extracts SHA-256 checksums from Release notes; supports an optional `-Mirror` prefix without sacrificing checksum verification.
 - **Role-selective weights**: Install the all-in-one 6-role pack (`all`) or only specific characters (e.g. `ironclad,silent`) to save bandwidth.
-- **Non-destructive, idempotent updates**: Preserves existing `SpireAdvisor.config.json` and mod-local `models/` when updating `mods/SpireAdvisor`, and never touches other mods.
+- **Smart integrity check & non-destructive updates**: Checks local mod core files, version, and weights SHA-256. Repairs broken installs or upgrades outdated versions automatically; when already up to date, shows a simple `1/2/3` menu (keep / force repair / uninstall) for non-technical players, while preserving `SpireAdvisor.config.json`, mod-local `models/`, and other mods.
+- **Automatic bilingual UI**: Automatically displays Chinese or English prompts based on OS locale (or override with `-Lang zh|en`).
 
 ---
 
@@ -68,6 +69,8 @@ Common options: `--game-dir`, `--roles ironclad,silent`, `--mirror <prefix>`, `-
 | `-Mirror` | Empty | Optional GitHub download mirror prefix (e.g. `https://gh-proxy.com/`) |
 | `-LocalAdvisorZip` | Empty | Local SpireAdvisor release zip for offline install |
 | `-LocalWeightsPath` | Empty | Local weights zip, `.pt` file, or folder for offline install |
+| `-Lang` | Auto-detect | Prompt language (`zh` or `en`) |
+| `-Force` | `$false` | Force reinstall / redownload even if already up to date |
 | `-SkipVersionCheck` | `$false` | Skip `release_info.json` version verification |
 | `-Uninstall` | `$false` | Uninstall `mods\SpireAdvisor` |
 | `-PurgeData` | `$false` | With `-Uninstall`, also remove `%LOCALAPPDATA%\SpireAdvisor` |
