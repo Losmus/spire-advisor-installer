@@ -39,6 +39,16 @@ try {
     $appData = Join-Path $tmpRoot "AppData\SpireAdvisor"
     $modelsDir = Join-Path $appData "models"
 
+    # Test 0: Pure ASCII / no UTF-8 BOM (required for `irm ... | iex` in PowerShell 5.1)
+    Write-Host "[Test 0] Pure ASCII & iex parse check..."
+    $rawBytes = [System.IO.File]::ReadAllBytes($installer)
+    Assert-True ($rawBytes.Length -ge 3 -and -not ($rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)) "install.ps1 must not have UTF-8 BOM"
+    Assert-True ((@($rawBytes | Where-Object { $_ -gt 127 })).Count -eq 0) "install.ps1 must be pure ASCII"
+    $rawText = [System.Text.Encoding]::UTF8.GetString($rawBytes)
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($rawText, [ref]$null, [ref]$parseErrors)
+    Assert-True ($parseErrors.Count -eq 0) "install.ps1 must parse cleanly via raw string (iex)"
+
     # Test 1: Fresh offline install (en)
     Write-Host "[Test 1] Fresh offline install..."
     & $installer -gamedir $gameDir -modelsdir $modelsDir -localadvisorzip $advZip -localweightspath $wZip -lang en -yes

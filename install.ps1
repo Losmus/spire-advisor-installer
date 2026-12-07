@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     One-click release installer / updater / uninstaller for SpireAdvisor & SpireNet (Slay the Spire 2).
 .DESCRIPTION
@@ -59,26 +59,26 @@ $UI_LANG = Resolve-UiLang -explicit_lang $lang
 
 $MSG = @{
     zh = @{
-        locating_game       = "正在定位《杀戮尖塔2》安装目录..."
-        game_dir            = "游戏目录: {0}"
-        prompt_game_dir     = "未能自动检测到《杀戮尖塔2》，请输入游戏目录路径（例如 G:\SteamLibrary\steamapps\common\Slay the Spire 2）"
-        checking_release    = "正在检查最新版本信息..."
-        mod_up_to_date      = "Mod 已是最新版本 (v{0}) 且文件完整。"
-        weights_up_to_date  = "模型权重已是最新且 SHA-256 校验完整。"
-        already_installed   = "检测到 SpireAdvisor (v{0}) 及模型权重均已安装且是最新版："
-        menu_1              = "  [1] 保持现状并退出（推荐，直接按回车即可）"
-        menu_2              = "  [2] 强制重新安装 / 修复（如遇异常或闪退可选此项）"
-        menu_3              = "  [3] 卸载 SpireAdvisor"
-        menu_prompt         = "请输入选项 [1-3，默认 1]"
-        menu_keep           = "已保持现状，未做改动。"
-        menu_invalid        = "无效选项，已退出。"
-        repairing_mod       = "检测到本地 Mod 文件不完整或版本过旧，将自动修复/升级..."
-        skip_mod_step       = "跳过 Mod 覆盖（已是最新 v{0}）。"
-        skip_weights_step   = "跳过权重下载（本地 .pt 均已通过校验）。"
-        try_mirror          = "直连失败，尝试内置镜像 {0} ..."
-        install_done        = "SpireAdvisor & SpireNet 安装完成！"
-        next_step           = "下一步：启动《杀戮尖塔2》-> 设置 -> Mods -> 勾选启用 SpireAdvisor（首次启用按提示重启一次）。"
-        uninstall_done      = "SpireAdvisor 已卸载。"
+        locating_game       = "\u6b63\u5728\u5b9a\u4f4d\u300a\u6740\u622e\u5c16\u58542\u300b\u5b89\u88c5\u76ee\u5f55..."
+        game_dir            = "\u6e38\u620f\u76ee\u5f55: {0}"
+        prompt_game_dir     = "\u672a\u80fd\u81ea\u52a8\u68c0\u6d4b\u5230\u300a\u6740\u622e\u5c16\u58542\u300b\uff0c\u8bf7\u8f93\u5165\u6e38\u620f\u76ee\u5f55\u8def\u5f84\uff08\u4f8b\u5982 G:\SteamLibrary\steamapps\common\Slay the Spire 2\uff09"
+        checking_release    = "\u6b63\u5728\u68c0\u67e5\u6700\u65b0\u7248\u672c\u4fe1\u606f..."
+        mod_up_to_date      = "Mod \u5df2\u662f\u6700\u65b0\u7248\u672c (v{0}) \u4e14\u6587\u4ef6\u5b8c\u6574\u3002"
+        weights_up_to_date  = "\u6a21\u578b\u6743\u91cd\u5df2\u662f\u6700\u65b0\u4e14 SHA-256 \u6821\u9a8c\u5b8c\u6574\u3002"
+        already_installed   = "\u68c0\u6d4b\u5230 SpireAdvisor (v{0}) \u53ca\u6a21\u578b\u6743\u91cd\u5747\u5df2\u5b89\u88c5\u4e14\u662f\u6700\u65b0\u7248\uff1a"
+        menu_1              = "  [1] \u4fdd\u6301\u73b0\u72b6\u5e76\u9000\u51fa\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\u5373\u53ef\uff09"
+        menu_2              = "  [2] \u5f3a\u5236\u91cd\u65b0\u5b89\u88c5 / \u4fee\u590d\uff08\u5982\u9047\u5f02\u5e38\u6216\u95ea\u9000\u53ef\u9009\u6b64\u9879\uff09"
+        menu_3              = "  [3] \u5378\u8f7d SpireAdvisor"
+        menu_prompt         = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
+        menu_keep           = "\u5df2\u4fdd\u6301\u73b0\u72b6\uff0c\u672a\u505a\u6539\u52a8\u3002"
+        menu_invalid        = "\u65e0\u6548\u9009\u9879\uff0c\u5df2\u9000\u51fa\u3002"
+        repairing_mod       = "\u68c0\u6d4b\u5230\u672c\u5730 Mod \u6587\u4ef6\u4e0d\u5b8c\u6574\u6216\u7248\u672c\u8fc7\u65e7\uff0c\u5c06\u81ea\u52a8\u4fee\u590d/\u5347\u7ea7..."
+        skip_mod_step       = "\u8df3\u8fc7 Mod \u8986\u76d6\uff08\u5df2\u662f\u6700\u65b0 v{0}\uff09\u3002"
+        skip_weights_step   = "\u8df3\u8fc7\u6743\u91cd\u4e0b\u8f7d\uff08\u672c\u5730 .pt \u5747\u5df2\u901a\u8fc7\u6821\u9a8c\uff09\u3002"
+        try_mirror          = "\u76f4\u8fde\u5931\u8d25\uff0c\u5c1d\u8bd5\u5185\u7f6e\u955c\u50cf {0} ..."
+        install_done        = "SpireAdvisor & SpireNet \u5b89\u88c5\u5b8c\u6210\uff01"
+        next_step           = "\u4e0b\u4e00\u6b65\uff1a\u542f\u52a8\u300a\u6740\u622e\u5c16\u58542\u300b-> \u8bbe\u7f6e -> Mods -> \u52fe\u9009\u542f\u7528 SpireAdvisor\uff08\u9996\u6b21\u542f\u7528\u6309\u63d0\u793a\u91cd\u542f\u4e00\u6b21\uff09\u3002"
+        uninstall_done      = "SpireAdvisor \u5df2\u5378\u8f7d\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -102,6 +102,13 @@ $MSG = @{
         next_step           = "Next step: Launch Slay the Spire 2 -> Settings -> Mods -> enable SpireAdvisor (restart once if first time)."
         uninstall_done      = "SpireAdvisor uninstalled."
     }
+}
+
+foreach ($k in @($MSG.zh.Keys)) {
+    $MSG.zh[$k] = [regex]::Replace($MSG.zh[$k], '\\u([0-9a-fA-F]{4})', {
+        param($m)
+        [char][int]("0x" + $m.Groups[1].Value)
+    })
 }
 
 function T {
