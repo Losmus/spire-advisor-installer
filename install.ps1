@@ -46,6 +46,11 @@ $BUILTIN_MIRRORS = @(
     "https://ghproxy.net/"
 )
 
+$HF_WEIGHTS_MIRRORS = @(
+    "https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main",
+    "https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
+)
+
 function Resolve-UiLang {
     param([string]$explicit_lang)
     if ($explicit_lang -eq "zh" -or $explicit_lang -eq "en") { return $explicit_lang }
@@ -302,6 +307,7 @@ function Invoke-DownloadWithVerify {
         [string]$dest_path,
         [string]$expected_sha256,
         [string]$explicit_mirror,
+        [string[]]$preferred_urls = @(),
         [switch]$force_download
     )
     $parent = Split-Path -Parent $dest_path
@@ -319,12 +325,21 @@ function Invoke-DownloadWithVerify {
         Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
     }
 
-    $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
-    $downloaded = $false
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($explicit_mirror) {
+        $candidates.Add((Format-DownloadUrl -url $url -mirror_prefix $explicit_mirror))
+    } else {
+        foreach ($pu in $preferred_urls) {
+            if ($pu) { $candidates.Add($pu) }
+        }
+        foreach ($m in (Get-CandidateMirrors -explicit_mirror "")) {
+            $candidates.Add((Format-DownloadUrl -url $url -mirror_prefix $m))
+        }
+    }
 
-    for ($i = 0; $i -lt $mirrors.Count; $i++) {
-        $m = $mirrors[$i]
-        $finalUrl = Format-DownloadUrl -url $url -mirror_prefix $m
+    $downloaded = $false
+    for ($i = 0; $i -lt $candidates.Count; $i++) {
+        $finalUrl = $candidates[$i]
         if (Invoke-SingleDownload -final_url $finalUrl -dest_path $dest_path) {
             if ($expected_sha256) {
                 $actual = (Get-FileHash -Path $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -341,13 +356,13 @@ function Invoke-DownloadWithVerify {
                 break
             }
         }
-        if ($i + 1 -lt $mirrors.Count) {
-            Write-Warn (T "try_mirror" @($mirrors[$i + 1]))
+        if ($i + 1 -lt $candidates.Count) {
+            Write-Warn (T "try_mirror" @($candidates[$i + 1]))
         }
     }
 
     if (-not $downloaded) {
-        throw "Failed to download $(Split-Path -Leaf $dest_path) from direct and all built-in mirrors."
+        throw "Failed to download $(Split-Path -Leaf $dest_path) from all sources."
     }
 }
 
@@ -682,8 +697,9 @@ try {
     } else {
         New-Item -ItemType Directory -Force -Path $resolvedModelsDir | Out-Null
         if ($normalizedRoles -contains "all") {
+            $hasPtAssets = ($netRelease.assets | Where-Object { $_.name -match '\.pt$' } | Select-Object -First 1) -ne $null
             $packAsset = $netRelease.assets | Where-Object { $_.name -match '^STS2-.*\.zip$' } | Select-Object -First 1
-            if ($packAsset) {
+            if ($packAsset -and ($mirror -or (-not $hasPtAssets))) {
                 $packSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $packAsset.name
                 $packZipPath = Join-Path $cacheDir $packAsset.name
                 Write-Step "Downloading all-role weights pack $($packAsset.name) ($($netRelease.tag_name))..."
@@ -704,8 +720,9 @@ try {
                 }
                 $roleSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $roleAsset.name
                 $destPt = Join-Path $resolvedModelsDir $roleAsset.name
+                $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/$($roleAsset.name)?download=true" })
                 Write-Step "Downloading $role weights ($($roleAsset.name))..."
-                Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -force_download:$force
+                Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -preferred_urls $hfUrls -force_download:$force
             }
         }
     }

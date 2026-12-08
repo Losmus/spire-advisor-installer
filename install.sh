@@ -200,6 +200,7 @@ cleanup() { rm -rf -- "$WORK_DIR"; }
 trap cleanup EXIT
 
 BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.top/ https://ghproxy.net/"
+HF_WEIGHTS_MIRRORS="https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
 
 fetch_json() {
     url="$1"
@@ -233,6 +234,7 @@ download_with_verify() {
     url="$1"
     dest="$2"
     expected_sha="$3"
+    preferred_urls="${4:-}"
     if [ "$FORCE" -eq 0 ] && [ -f "$dest" ] && [ -n "$expected_sha" ]; then
         actual=$(sha256_file "$dest")
         if [ "$actual" = "$expected_sha" ]; then
@@ -253,6 +255,22 @@ download_with_verify() {
         fi
         return
     fi
+
+    for pu in $preferred_urls; do
+        if try_single_download "$pu" "$dest"; then
+            if [ -n "$expected_sha" ]; then
+                actual=$(sha256_file "$dest")
+                if [ "$actual" = "$expected_sha" ]; then
+                    echo "[OK] SHA-256 verified: $actual"
+                    return
+                fi
+                echo "[WARN] SHA-256 mismatch from $pu; discarding."
+                rm -f -- "$dest"
+            else
+                return
+            fi
+        fi
+    done
 
     for m in "DIRECT" $BUILTIN_MIRRORS; do
         if [ "$m" = "DIRECT" ]; then
@@ -496,32 +514,45 @@ if [ "$ROLES" != "none" ]; then
             else
                 cp -f -- "$LOCAL_WEIGHTS_PATH" "$MODELS_DIR/"
             fi
-        elif [ "$ROLES" = "all" ]; then
-            PACK_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-            PACK_NAME=$(basename "$PACK_URL")
-            PACK_SHA=$(grep -E "$PACK_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
-            PACK_ZIP="$CACHE_DIR/$PACK_NAME"
-            download_with_verify "$PACK_URL" "$PACK_ZIP" "$PACK_SHA"
-            W_EXT="$WORK_DIR/w_extract"
-            mkdir -p -- "$W_EXT"
-            extract_zip "$PACK_ZIP" "$W_EXT"
-            find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
         else
-            OLD_IFS="$IFS"
-            IFS=','
-            for role in $ROLES; do
-                IFS="$OLD_IFS"
-                PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
-                PT_URL=$(grep -Eo "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-                if [ -n "$PT_URL" ]; then
-                    PT_NAME=$(basename "$PT_URL")
-                    PT_SHA=$(grep -E "$PT_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
-                    download_with_verify "$PT_URL" "$MODELS_DIR/$PT_NAME" "$PT_SHA"
+            if [ "$ROLES" = "all" ]; then
+                HAS_PT=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.pt"' "$NET_JSON" | head -n1 || true)
+                PACK_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
+                if [ -n "$PACK_URL" ] && { [ -n "$MIRROR" ] || [ -z "$HAS_PT" ]; }; then
+                    PACK_NAME=$(basename "$PACK_URL")
+                    PACK_SHA=$(grep -E "$PACK_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
+                    PACK_ZIP="$CACHE_DIR/$PACK_NAME"
+                    download_with_verify "$PACK_URL" "$PACK_ZIP" "$PACK_SHA"
+                    W_EXT="$WORK_DIR/w_extract"
+                    mkdir -p -- "$W_EXT"
+                    extract_zip "$PACK_ZIP" "$W_EXT"
+                    find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
                 else
-                    echo "[WARN] No .pt asset found for role: $role"
+                    ROLES="ironclad,silent,defect,regent,necrobinder,fool"
                 fi
-            done
-            IFS="$OLD_IFS"
+            fi
+
+            if [ "$ROLES" != "all" ]; then
+                OLD_IFS="$IFS"
+                IFS=','
+                for role in $ROLES; do
+                    IFS="$OLD_IFS"
+                    PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
+                    PT_URL=$(grep -Eo "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
+                    if [ -n "$PT_URL" ]; then
+                        PT_NAME=$(basename "$PT_URL")
+                        PT_SHA=$(grep -E "$PT_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
+                        HF_URLS=""
+                        for hf_base in $HF_WEIGHTS_MIRRORS; do
+                            HF_URLS="$HF_URLS ${hf_base}/${PT_NAME}?download=true"
+                        done
+                        download_with_verify "$PT_URL" "$MODELS_DIR/$PT_NAME" "$PT_SHA" "$HF_URLS"
+                    else
+                        echo "[WARN] No .pt asset found for role: $role"
+                    fi
+                done
+                IFS="$OLD_IFS"
+            fi
         fi
         echo "[OK] Weights installed to $MODELS_DIR"
     fi
