@@ -1,0 +1,50 @@
+name: Sync SpireNet Weights to Hugging Face
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'SpireNet release tag (default: latest)'
+        required: false
+        default: 'latest'
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check HF_TOKEN secret
+        id: check_token
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::warning::HF_TOKEN secret is not set. Add HF_TOKEN in Settings -> Secrets and variables -> Actions."
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              exit 1
+            fi
+          else
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.check_token.outputs.has_token == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install huggingface_hub
+        if: steps.check_token.outputs.has_token == 'true'
+        run: pip install --no-cache-dir huggingface_hub
+
+      - name: Sync .pt weights to Hugging Face
+        if: steps.check_token.outputs.has_token == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'latest' }}
+        run: python .github/scripts/sync_hf.py
