@@ -100,6 +100,23 @@ try {
     & $installer -gamedir $gameDir -modelsdir $modelsDir -uninstall -purgedata -yes
     Assert-True (-not (Test-Path $appData)) "AppData purged with -PurgeData"
 
+    # Test 6: Pre-flight writability check fails fast with clear hint
+    Write-Host "[Test 6] Pre-flight writability check..."
+    Set-Content -Path (Join-Path $gameDir "release_info.json") -Value '{"version":"v0.114.0","commit":"a7b9a9c0"}'
+    $blockedParent = Join-Path $tmpRoot "not_a_dir.txt"
+    Set-Content -Path $blockedParent -Value "blocker"
+    $blockedModels = Join-Path $blockedParent "models"
+    $permFailed = $false
+    $permMsg = ""
+    try {
+        & $installer -gamedir $gameDir -modelsdir $blockedModels -localadvisorzip $advZip -localweightspath $wZip -lang en -yes
+    } catch {
+        $permFailed = $true
+        $permMsg = $_.Exception.Message
+    }
+    Assert-True $permFailed "Non-writable modelsdir must throw before install"
+    Assert-True ($permMsg -match 'No write permission' -and $permMsg -match '-modelsdir') "Permission error includes clear hint ($permMsg)"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

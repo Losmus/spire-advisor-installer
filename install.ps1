@@ -79,6 +79,9 @@ $MSG = @{
         install_done        = "SpireAdvisor & SpireNet \u5b89\u88c5\u5b8c\u6210\uff01"
         next_step           = "\u4e0b\u4e00\u6b65\uff1a\u542f\u52a8\u300a\u6740\u622e\u5c16\u58542\u300b-> \u8bbe\u7f6e -> Mods -> \u52fe\u9009\u542f\u7528 SpireAdvisor\uff08\u9996\u6b21\u542f\u7528\u6309\u63d0\u793a\u91cd\u542f\u4e00\u6b21\uff09\u3002"
         uninstall_done      = "SpireAdvisor \u5df2\u5378\u8f7d\u3002"
+        no_write_perm       = "\u76ee\u5f55\u65e0\u5199\u5165\u6743\u9650: {0}"
+        hint_gamedir_perm   = "\u63d0\u793a\uff1a\u5982\u679c\u6e38\u620f\u4f4d\u4e8e Program Files \u7b49\u53d7\u4fdd\u62a4\u76ee\u5f55\uff0c\u8bf7\u53f3\u952e\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u8fd0\u884c PowerShell\uff0c\u6216\u5c06\u6e38\u620f\u79fb\u81f3\u975e\u7cfb\u7edf\u76d8 Steam \u5e93\uff1b\u82e5\u88ab\u5b89\u5168\u8f6f\u4ef6\u62e6\u622a\uff0c\u8bf7\u6682\u65f6\u653e\u884c\u3002"
+        hint_modelsdir_perm = "\u63d0\u793a\uff1a\u8bf7\u68c0\u67e5\u5b89\u5168\u8f6f\u4ef6\uff08\u5982\u53d7\u63a7\u6587\u4ef6\u5939\u8bbf\u95ee\uff09\u6216\u76ee\u5f55\u6240\u6709\u8005\u6743\u9650\uff0c\u4e5f\u53ef\u901a\u8fc7 -modelsdir \u6307\u5b9a\u5176\u4ed6\u53ef\u5199\u76ee\u5f55\uff08\u4f8b\u5982 D:\SpireAdvisor\models\uff09\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -101,6 +104,9 @@ $MSG = @{
         install_done        = "SpireAdvisor & SpireNet installation complete!"
         next_step           = "Next step: Launch Slay the Spire 2 -> Settings -> Mods -> enable SpireAdvisor (restart once if first time)."
         uninstall_done      = "SpireAdvisor uninstalled."
+        no_write_perm       = "No write permission for directory: {0}"
+        hint_gamedir_perm   = "Hint: If the game is in a protected folder like Program Files, run PowerShell as Administrator or move the game to another Steam library; if blocked by antivirus/Controlled Folder Access, allow PowerShell."
+        hint_modelsdir_perm = "Hint: Check antivirus/Controlled Folder Access or folder ownership, or pass -modelsdir to specify another writable path (e.g. D:\SpireAdvisor\models)."
     }
 }
 
@@ -538,6 +544,26 @@ function Install-WeightsFromLocal {
     }
 }
 
+function Assert-DirectoryWritable {
+    param([string]$target_path, [string]$hint)
+    $probeDir = $target_path
+    while ($probeDir -and (-not (Test-Path $probeDir))) {
+        $parent = Split-Path -Parent $probeDir
+        if ($parent -eq $probeDir) { break }
+        $probeDir = $parent
+    }
+    if (-not $probeDir -or (-not (Test-Path $probeDir))) {
+        throw ((T "no_write_perm" @($target_path)) + "`n" + $hint)
+    }
+    $probeFile = Join-Path $probeDir (".sa_write_test_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    try {
+        [System.IO.File]::WriteAllText($probeFile, "")
+        Remove-Item -Force -ErrorAction SilentlyContinue $probeFile
+    } catch {
+        throw ((T "no_write_perm" @($target_path)) + " ($($_.Exception.Message))`n" + $hint)
+    }
+}
+
 # ==================== Main ====================
 $resolvedModelsDir = if ($modelsdir) { $modelsdir } else { Join-Path $env:LOCALAPPDATA "SpireAdvisor\models" }
 
@@ -610,6 +636,15 @@ if ((-not $force) -and $modOk -and $weightsOk) {
         "3" { Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata; return }
         default { Write-Warn (T "menu_invalid"); return }
     }
+}
+
+if ($force -or (-not $modOk)) {
+    $modDirCheck = Join-Path $resolvedGameDir "mods\SpireAdvisor"
+    $checkTarget = if (Test-Path $modDirCheck) { $modDirCheck } else { Join-Path $resolvedGameDir "mods" }
+    Assert-DirectoryWritable -target_path $checkTarget -hint (T "hint_gamedir_perm")
+}
+if ((-not ($normalizedRoles -contains "none")) -and ($force -or (-not $weightsOk))) {
+    Assert-DirectoryWritable -target_path $resolvedModelsDir -hint (T "hint_modelsdir_perm")
 }
 
 $workDir = Join-Path $env:TEMP ("SpireAdvisorInstaller_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
