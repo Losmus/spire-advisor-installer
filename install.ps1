@@ -55,8 +55,9 @@ $CHECKSUMS_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-ins
 $CHECKSUMS_SIG_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
 # Set to RSAKeyValue XML from `.github/scripts/keygen.py` once CHECKSUMS_SIGNING_KEY is configured.
 $CHECKSUMS_PUBLIC_KEY_XML = "<RSAKeyValue><Modulus>4mRydknI8rZo2p8KcRqbqtsINcBmwQn5NkgrBIzsAV5UbaSX0O8KWRDJch/EUoOsiJxqPLeOmGxqu0Q+7nrDchXxKZEl28FFyJsrc11dEMJUAD76v4kWfalL3yXWtdjPHOusY2LsIfTShCLSrDpdZbOqyFAusEpFncfhBpuGPdun/+fCESX3w6Xw2lzFMWeMjmsfVJN4dtbeLgdeFa5XxBQ4C3eqdPiyYltHdgvQjHccLckCcTSiK1LbF8BXJXgV5aRWYD9P+70kgOKJCfrTXCHJd7K1t6pa/VZeG7amlrI6JIOaNhcJ42YDl4HZgMaDf3dL5tHPATEZrvwhwibKHQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
-$ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._-]+$'
+$ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._][A-Za-z0-9._-]*$'
 $ALLOWED_DOWNLOAD_URL_REGEX = '^https://github\.com/(YuuLuo|Losmus)/'
+$MIN_MANIFEST_GENERATED_AT = "2026-12-09T00:00:00Z"
 
 function Resolve-UiLang {
     param([string]$explicit_lang)
@@ -282,6 +283,31 @@ function Assert-TrustedDownloadUrl {
     return $url
 }
 
+function Assert-ValidMirror {
+    param([string]$mirror_url)
+    if ([string]::IsNullOrEmpty($mirror_url)) { return "" }
+    if ($mirror_url -notmatch '^https://[^\s]+$') {
+        throw "Invalid -mirror URL (must start with https:// and contain no whitespace): '$mirror_url'"
+    }
+    return $mirror_url
+}
+
+function Assert-ValidTag {
+    param([string]$tag_val, [string]$param_name)
+    if ([string]::IsNullOrWhiteSpace($tag_val) -or $tag_val -eq "." -or $tag_val -eq ".." -or ($tag_val -notmatch '^[A-Za-z0-9._][A-Za-z0-9._-]*$')) {
+        throw "Invalid $param_name value rejected: '$tag_val'"
+    }
+    return $tag_val
+}
+
+function Assert-ValidRoleName {
+    param([string]$role_val)
+    if ([string]::IsNullOrWhiteSpace($role_val) -or ($role_val -notmatch '^[a-z0-9_-]+$')) {
+        throw "Invalid role name rejected: '$role_val'"
+    }
+    return $role_val
+}
+
 function Test-ChecksumsSignature {
     param([string]$json_path, [string]$sig_path, [string]$pub_key_xml)
     if (-not $pub_key_xml -or -not (Test-Path -LiteralPath $json_path) -or -not (Test-Path -LiteralPath $sig_path)) {
@@ -333,7 +359,12 @@ function Get-VerifiedChecksumsManifest {
                 if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8) {
                     if (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $CHECKSUMS_PUBLIC_KEY_XML) {
                         $rawJson = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8
-                        return ($rawJson | ConvertFrom-Json)
+                        $parsed = ($rawJson | ConvertFrom-Json)
+                        if ($parsed.generated_at -and ([string]$parsed.generated_at -lt $MIN_MANIFEST_GENERATED_AT)) {
+                            Write-Warn "Stale checksums manifest (generated_at=$($parsed.generated_at) < $MIN_MANIFEST_GENERATED_AT) from $jUrl; trying next source."
+                            continue
+                        }
+                        return $parsed
                     }
                     Write-Warn "Checksums signature verification failed from $jUrl; trying next source."
                 }
@@ -442,31 +473,27 @@ function Get-PtChecksumsFromReleaseBody {
 
 function Invoke-SingleDownload {
     param([string]$final_url, [string]$dest_path)
+    if ($final_url -notmatch '^https://[^\s]+$') {
+        Write-Warn "Refusing non-HTTPS download URL: $final_url"
+        return $false
+    }
     $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
     if ($curl) {
         Write-Host "    Downloading: $final_url"
-        & $curl.Source -L -C - --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path $final_url
+        & $curl.Source -L -C - --proto '=https' --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path -- $final_url
         if ($LASTEXITCODE -eq 0) {
             return $true
         }
-        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
-        & $curl.Source -L --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path $final_url
+        Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
+        & $curl.Source -L --proto '=https' --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path -- $final_url
         if ($LASTEXITCODE -eq 0) {
             return $true
-        }
-        if ($LASTEXITCODE -in @(35, 60)) {
-            Write-Warn "SSL check failed (curl exit $LASTEXITCODE); retrying with --ssl-no-revoke..."
-            Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
-            & $curl.Source -L --connect-timeout 15 --retry 2 --retry-delay 2 --ssl-no-revoke --fail --progress-bar -o $dest_path $final_url
-            if ($LASTEXITCODE -eq 0) {
-                return $true
-            }
         }
         return $false
     } else {
         Write-Host "    Downloading (Invoke-WebRequest): $final_url"
         try {
-            Invoke-WebRequest -Uri $final_url -OutFile $dest_path -TimeoutSec 300
+            Invoke-WebRequest -Uri $final_url -OutFile $dest_path -TimeoutSec 300 -UseBasicParsing
             return $true
         } catch {
             return $false
@@ -961,6 +988,10 @@ function Invoke-UninstallModelsOnly {
 }
 
 # ==================== Main ====================
+if ($mirror) { [void](Assert-ValidMirror -mirror_url $mirror) }
+[void](Assert-ValidTag -tag_val $advisortag -param_name "-advisortag")
+[void](Assert-ValidTag -tag_val $weightstag -param_name "-weightstag")
+
 $defaultModelsDir = Join-Path $env:LOCALAPPDATA "SpireAdvisor\models"
 $resolvedModelsDir = if ($modelsdir) { $modelsdir } else { $defaultModelsDir }
 
@@ -973,7 +1004,7 @@ if ($uninstall) {
     return
 }
 
-$normalizedRoles = @($roles | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+$normalizedRoles = @($roles | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | ForEach-Object { Assert-ValidRoleName -role_val $_ })
 
 $advRelease = $null
 $advAsset = $null
@@ -1133,7 +1164,7 @@ try {
 
         if (-not ($normalizedRoles -contains "all")) {
             foreach ($role in $normalizedRoles) {
-                $prefix = $role.ToUpperInvariant()
+                $prefix = [regex]::Escape($role.ToUpperInvariant())
                 $roleAsset = $netRelease.assets | Where-Object { $_.name -match "^$prefix-.*\.pt$" } | Select-Object -First 1
                 if (-not $roleAsset) {
                     Write-Warn "No .pt asset found for role '$role' in $($netRelease.tag_name); skipping."

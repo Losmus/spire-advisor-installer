@@ -138,6 +138,29 @@ if (validate_safe_asset_name "../evil.zip") 2>/dev/null; then
     echo "ASSERTION FAILED: path traversal name must fail" >&2
     exit 1
 fi
+if (validate_safe_asset_name "-evil.zip") 2>/dev/null; then
+    echo "ASSERTION FAILED: leading-dash asset name must fail" >&2
+    exit 1
+fi
+validate_mirror "https://gh-proxy.com/"
+for bad_m in "http://gh-proxy.com/" "file:///etc/passwd" "-K/tmp/cfg" "https://a.com/ b"; do
+    if (validate_mirror "$bad_m") 2>/dev/null; then
+        echo "ASSERTION FAILED: invalid mirror '$bad_m' must fail" >&2
+        exit 1
+    fi
+done
+validate_tag "v1.7.4" "--advisor-tag"
+for bad_t in "../evil" "-flag" "v1/v2" ".."; do
+    if (validate_tag "$bad_t" "--advisor-tag") 2>/dev/null; then
+        echo "ASSERTION FAILED: invalid tag '$bad_t' must fail" >&2
+        exit 1
+    fi
+done
+validate_roles_list "ironclad,silent"
+if (validate_roles_list "iron.*") 2>/dev/null; then
+    echo "ASSERTION FAILED: invalid role regex must fail" >&2
+    exit 1
+fi
 validate_trusted_download_url "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/a.zip"
 if (validate_trusted_download_url "https://evil.com/YuuLuo/a.zip") 2>/dev/null; then
     echo "ASSERTION FAILED: untrusted URL must fail" >&2

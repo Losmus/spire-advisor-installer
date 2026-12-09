@@ -217,8 +217,7 @@ assert_dir_writable() {
         msg "$hint_key"
         exit 1
     fi
-    probe_file="$probe/.sa_write_test_$$"
-    if ! : > "$probe_file" 2>/dev/null; then
+    if ! probe_file=$(mktemp "$probe/.sa_write_test.XXXXXX" 2>/dev/null); then
         msg no_write_perm "$target_path"
         msg "$hint_key"
         exit 1
@@ -336,9 +335,9 @@ uninstall_models_only() {
 
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print tolower($1)}'
+        sha256sum -- "$1" | awk '{print tolower($1)}'
     elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{print tolower($1)}'
+        shasum -a 256 -- "$1" | awk '{print tolower($1)}'
     else
         echo "Error: neither sha256sum nor shasum found." >&2
         exit 1
@@ -442,6 +441,7 @@ BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.t
 HF_WEIGHTS_MIRRORS="https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
 CHECKSUMS_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json"
 CHECKSUMS_SIG_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
+MIN_MANIFEST_GENERATED_AT="2026-12-09T00:00:00Z"
 # Set to public PEM from .github/scripts/keygen.py once CHECKSUMS_SIGNING_KEY is configured.
 CHECKSUMS_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4mRydknI8rZo2p8KcRqb
@@ -459,7 +459,7 @@ validate_safe_asset_name() {
         echo "Error: unsafe asset filename rejected: '$name'" >&2
         exit 1
     fi
-    if ! printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+    if ! printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$'; then
         echo "Error: unsafe asset filename rejected: '$name'" >&2
         exit 1
     fi
@@ -471,6 +471,39 @@ validate_trusted_download_url() {
         echo "Error: untrusted download URL rejected: '$url'" >&2
         exit 1
     fi
+}
+
+validate_mirror() {
+    m_url="$1"
+    [ -n "$m_url" ] || return 0
+    if ! printf '%s' "$m_url" | grep -Eq '^https://[^[:space:]]+$'; then
+        echo "Error: invalid --mirror URL (must start with https:// and contain no whitespace): '$m_url'" >&2
+        exit 1
+    fi
+}
+
+validate_tag() {
+    t_val="$1"
+    t_opt="$2"
+    if [ -z "$t_val" ] || [ "$t_val" = "." ] || [ "$t_val" = ".." ] || ! printf '%s' "$t_val" | grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$'; then
+        echo "Error: invalid $t_opt value rejected: '$t_val'" >&2
+        exit 1
+    fi
+}
+
+validate_roles_list() {
+    r_list="$1"
+    OLD_IFS="$IFS"
+    IFS=','
+    for r_item in $r_list; do
+        IFS="$OLD_IFS"
+        r_clean=$(printf '%s' "$r_item" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+        if [ -z "$r_clean" ] || ! printf '%s' "$r_clean" | grep -Eq '^[a-z0-9_-]+$'; then
+            echo "Error: invalid role name rejected: '$r_item'" >&2
+            exit 1
+        fi
+    done
+    IFS="$OLD_IFS"
 }
 
 verify_checksums_sig() {
@@ -493,32 +526,54 @@ fetch_verified_manifest() {
     any_json=0
 
     if [ -n "$MIRROR" ]; then
-        m_list="${MIRROR%/}/"
-    else
-        m_list="DIRECT $BUILTIN_MIRRORS"
-    fi
-
-    for m in $m_list; do
-        if [ "$m" = "DIRECT" ]; then
-            j_url="$CHECKSUMS_RAW_URL"
-            s_url="$CHECKSUMS_SIG_RAW_URL"
-        else
-            j_url="${m%/}/$CHECKSUMS_RAW_URL"
-            s_url="${m%/}/$CHECKSUMS_SIG_RAW_URL"
-        fi
+        j_url="${MIRROR%/}/$CHECKSUMS_RAW_URL"
+        s_url="${MIRROR%/}/$CHECKSUMS_SIG_RAW_URL"
         rm -f -- "$tmp_json" "$tmp_sig"
-        if curl -fsSL --connect-timeout 8 --max-time 15 "$j_url" -o "$tmp_json" 2>/dev/null && [ -s "$tmp_json" ]; then
+        if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_json" -- "$j_url" 2>/dev/null && [ -s "$tmp_json" ]; then
             any_json=1
-            if curl -fsSL --connect-timeout 8 --max-time 15 "$s_url" -o "$tmp_sig" 2>/dev/null && [ -s "$tmp_sig" ]; then
+            if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_sig" -- "$s_url" 2>/dev/null && [ -s "$tmp_sig" ]; then
                 if verify_checksums_sig "$tmp_json" "$tmp_sig" "$pub_pem"; then
-                    mv -f -- "$tmp_json" "$out_json"
-                    rm -f -- "$tmp_sig"
-                    return 0
+                    gen_at=$(awk '/^  "generated_at": "/ { s=$0; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); print s; exit }' "$tmp_json")
+                    if [ -n "$gen_at" ] && [ "$(printf '%s\n%s\n' "$gen_at" "$MIN_MANIFEST_GENERATED_AT" | LC_ALL=C sort | head -n1)" = "$gen_at" ] && [ "$gen_at" != "$MIN_MANIFEST_GENERATED_AT" ]; then
+                        echo "[WARN] Stale checksums manifest (generated_at=$gen_at < $MIN_MANIFEST_GENERATED_AT) from $j_url." >&2
+                    else
+                        mv -f -- "$tmp_json" "$out_json"
+                        rm -f -- "$tmp_sig"
+                        return 0
+                    fi
+                else
+                    echo "[WARN] Checksums signature verification failed from $j_url." >&2
                 fi
-                echo "[WARN] Checksums signature verification failed from $j_url; trying next source." >&2
             fi
         fi
-    done
+    else
+        for m in "DIRECT" $BUILTIN_MIRRORS; do
+            if [ "$m" = "DIRECT" ]; then
+                j_url="$CHECKSUMS_RAW_URL"
+                s_url="$CHECKSUMS_SIG_RAW_URL"
+            else
+                j_url="${m%/}/$CHECKSUMS_RAW_URL"
+                s_url="${m%/}/$CHECKSUMS_SIG_RAW_URL"
+            fi
+            rm -f -- "$tmp_json" "$tmp_sig"
+            if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_json" -- "$j_url" 2>/dev/null && [ -s "$tmp_json" ]; then
+                any_json=1
+                if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_sig" -- "$s_url" 2>/dev/null && [ -s "$tmp_sig" ]; then
+                    if verify_checksums_sig "$tmp_json" "$tmp_sig" "$pub_pem"; then
+                        gen_at=$(awk '/^  "generated_at": "/ { s=$0; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); print s; exit }' "$tmp_json")
+                        if [ -n "$gen_at" ] && [ "$(printf '%s\n%s\n' "$gen_at" "$MIN_MANIFEST_GENERATED_AT" | LC_ALL=C sort | head -n1)" = "$gen_at" ] && [ "$gen_at" != "$MIN_MANIFEST_GENERATED_AT" ]; then
+                            echo "[WARN] Stale checksums manifest (generated_at=$gen_at < $MIN_MANIFEST_GENERATED_AT) from $j_url; trying next source." >&2
+                            continue
+                        fi
+                        mv -f -- "$tmp_json" "$out_json"
+                        rm -f -- "$tmp_sig"
+                        return 0
+                    fi
+                    echo "[WARN] Checksums signature verification failed from $j_url; trying next source." >&2
+                fi
+            fi
+        done
+    fi
 
     rm -f -- "$tmp_json" "$tmp_sig"
     if [ "$any_json" -eq 1 ]; then
@@ -619,7 +674,7 @@ find_sha256_in_release_json() {
 fetch_json() {
     url="$1"
     out="$2"
-    if curl -fsSL --connect-timeout 8 --max-time 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "$url" -o "$out" 2>/dev/null; then
+    if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" -o "$out" -- "$url" 2>/dev/null; then
         return
     fi
     echo "Error: failed to fetch release metadata directly from $url" >&2
@@ -629,8 +684,12 @@ fetch_json() {
 try_single_download() {
     final_url="$1"
     dest="$2"
+    if ! printf '%s' "$final_url" | grep -Eq '^https://[^[:space:]]+$'; then
+        echo "[WARN] Refusing non-HTTPS download URL: $final_url" >&2
+        return 1
+    fi
     rm -f -- "$dest"
-    curl -fL --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" "$final_url"
+    curl -fL --proto '=https' --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" -- "$final_url"
 }
 
 download_with_verify() {
@@ -772,6 +831,11 @@ check_weights_up_to_date() {
     fi
 }
 
+validate_mirror "$MIRROR"
+validate_tag "$ADVISOR_TAG" "--advisor-tag"
+validate_tag "$WEIGHTS_TAG" "--weights-tag"
+validate_roles_list "$ROLES"
+
 # Resolve SpireAdvisor release info
 ADVISOR_ZIP="$LOCAL_ADVISOR_ZIP"
 EXPECTED_VER="v0.114.0"
@@ -805,7 +869,7 @@ if [ -z "$ADVISOR_ZIP" ]; then
         exit 1
     fi
     validate_trusted_download_url "$ADV_URL"
-    ADV_NAME=$(basename "$ADV_URL")
+    ADV_NAME=$(basename -- "$ADV_URL")
     validate_safe_asset_name "$ADV_NAME"
     TARGET_MOD_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     EXPECTED_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
@@ -1021,12 +1085,12 @@ if [ "$ROLES" != "none" ]; then
         if [ -n "$LOCAL_WEIGHTS_PATH" ]; then
             msg offline_weights_warn "$LOCAL_WEIGHTS_PATH"
             if [ -d "$LOCAL_WEIGHTS_PATH" ]; then
-                find "$LOCAL_WEIGHTS_PATH" -maxdepth 1 -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
+                find "$LOCAL_WEIGHTS_PATH" -maxdepth 1 -name "*.pt" -exec cp -f -- {} "$MODELS_DIR/" \;
             elif [ "${LOCAL_WEIGHTS_PATH%.zip}" != "$LOCAL_WEIGHTS_PATH" ]; then
                 W_EXT="$WORK_DIR/w_extract"
                 mkdir -p -- "$W_EXT"
                 extract_zip "$LOCAL_WEIGHTS_PATH" "$W_EXT"
-                find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
+                find "$W_EXT" -name "*.pt" -exec cp -f -- {} "$MODELS_DIR/" \;
             else
                 cp -f -- "$LOCAL_WEIGHTS_PATH" "$MODELS_DIR/"
             fi
@@ -1036,7 +1100,7 @@ if [ "$ROLES" != "none" ]; then
                 PACK_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
                 if [ -n "$PACK_URL" ] && { [ -n "$MIRROR" ] || [ -z "$HAS_PT" ]; }; then
                     validate_trusted_download_url "$PACK_URL"
-                    PACK_NAME=$(basename "$PACK_URL")
+                    PACK_NAME=$(basename -- "$PACK_URL")
                     validate_safe_asset_name "$PACK_NAME"
                     PACK_SHA=$(find_sha256_in_release_json "$NET_JSON" "$PACK_NAME")
                     PACK_ZIP="$CACHE_DIR/$PACK_NAME"
@@ -1044,7 +1108,7 @@ if [ "$ROLES" != "none" ]; then
                     W_EXT="$WORK_DIR/w_extract"
                     mkdir -p -- "$W_EXT"
                     extract_zip "$PACK_ZIP" "$W_EXT"
-                    find "$W_EXT" -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
+                    find "$W_EXT" -name "*.pt" -exec cp -f -- {} "$MODELS_DIR/" \;
                 else
                     ROLES="ironclad,silent,defect,regent,necrobinder,fool"
                 fi
@@ -1059,7 +1123,7 @@ if [ "$ROLES" != "none" ]; then
                     PT_URL=$(grep -Eo "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
                     if [ -n "$PT_URL" ]; then
                         validate_trusted_download_url "$PT_URL"
-                        PT_NAME=$(basename "$PT_URL")
+                        PT_NAME=$(basename -- "$PT_URL")
                         validate_safe_asset_name "$PT_NAME"
                         PT_SHA=$(find_sha256_in_release_json "$NET_JSON" "$PT_NAME")
                         HF_URLS=""

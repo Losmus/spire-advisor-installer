@@ -197,7 +197,7 @@ try {
 
     # Test 10: Security hardening (signature verify, URL/name whitelists, mandatory SHA-256)
     Write-Host "[Test 10] Security hardening & signed manifest verification..."
-    $secFnNames = @('Assert-SafeAssetName', 'Assert-TrustedDownloadUrl', 'Test-ChecksumsSignature', 'Convert-ManifestToRelease', 'Invoke-DownloadWithVerify')
+    $secFnNames = @('Assert-SafeAssetName', 'Assert-TrustedDownloadUrl', 'Assert-ValidMirror', 'Assert-ValidTag', 'Assert-ValidRoleName', 'Test-ChecksumsSignature', 'Convert-ManifestToRelease', 'Invoke-DownloadWithVerify')
     $secAsts = @{}
     foreach ($fn in $secFnNames) {
         $node = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $false)
@@ -208,7 +208,7 @@ try {
     New-Item -ItemType Directory -Force -Path $secTmp | Out-Null
     & {
         $ErrorActionPreference = "Stop"
-        $ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._-]+$'
+        $ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._][A-Za-z0-9._-]*$'
         $ALLOWED_DOWNLOAD_URL_REGEX = '^https://github\.com/(YuuLuo|Losmus)/'
         foreach ($txt in $secAsts.Values) { Invoke-Expression $txt }
 
@@ -217,6 +217,27 @@ try {
         $badNameThrew = $false
         try { [void](Assert-SafeAssetName -name "..\evil.zip") } catch { $badNameThrew = $true }
         Assert-True $badNameThrew "Path traversal asset name rejected"
+        $dashNameThrew = $false
+        try { [void](Assert-SafeAssetName -name "-evil.zip") } catch { $dashNameThrew = $true }
+        Assert-True $dashNameThrew "Leading-dash asset name rejected"
+
+        # Mirror / Tag / Role validation
+        Assert-True ((Assert-ValidMirror -mirror_url "https://gh-proxy.com/") -eq "https://gh-proxy.com/") "HTTPS mirror allowed"
+        foreach ($badMirror in @("http://gh-proxy.com/", "file:///etc/passwd", "-K /tmp/cfg", "https://a.com/ b")) {
+            $threw = $false
+            try { [void](Assert-ValidMirror -mirror_url $badMirror) } catch { $threw = $true }
+            Assert-True $threw "Invalid mirror '$badMirror' rejected"
+        }
+        Assert-True ((Assert-ValidTag -tag_val "v1.7.4" -param_name "-advisortag") -eq "v1.7.4") "Valid tag allowed"
+        foreach ($badTag in @("../evil", "-flag", "v1/v2", "..")) {
+            $threw = $false
+            try { [void](Assert-ValidTag -tag_val $badTag -param_name "-advisortag") } catch { $threw = $true }
+            Assert-True $threw "Invalid tag '$badTag' rejected"
+        }
+        Assert-True ((Assert-ValidRoleName -role_val "ironclad") -eq "ironclad") "Valid role allowed"
+        $badRoleThrew = $false
+        try { [void](Assert-ValidRoleName -role_val "iron.*") } catch { $badRoleThrew = $true }
+        Assert-True $badRoleThrew "Regex metacharacter role rejected"
 
         # URL validation
         Assert-True ((Assert-TrustedDownloadUrl -url "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/a.zip") -ne "") "Trusted URL allowed"
