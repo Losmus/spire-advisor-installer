@@ -134,6 +134,32 @@ try {
     }
     Assert-True ($foundDir -eq $fakeSts2) "Find-Sts2GameDir skipped missing drive Q: and found $fakeSts2"
 
+    # Test 8: Interactive models directory selection (1=default, 2=mod-local, 3=custom/drag-drop)
+    Write-Host "[Test 8] Interactive models directory selection..."
+    $resModelsAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-ModelsDirInteractive' }, $false)
+    Assert-True ($null -ne $resModelsAst) "Found Resolve-ModelsDirInteractive AST"
+    $runModelsChoice = {
+        param([string[]]$inputs)
+        $idx = 0
+        $q = $inputs
+        & {
+            $ErrorActionPreference = "Stop"
+            function T($k, $a = @()) { return $k }
+            function Read-Host($p) {
+                $val = $q[$script:readIdx]
+                $script:readIdx++
+                return $val
+            }
+            $script:readIdx = 0
+            Invoke-Expression $resModelsAst.Extent.Text
+            Resolve-ModelsDirInteractive -default_models_dir "C:\Default\models" -game_root "G:\Game"
+        }
+    }
+    Assert-True ((& $runModelsChoice @("")) -eq "C:\Default\models") "Enter defaults to user models dir"
+    Assert-True ((& $runModelsChoice @("2")) -eq "G:\Game\mods\SpireAdvisor\models") "Option 2 selects mod-local models dir"
+    Assert-True ((& $runModelsChoice @("3", '"D:\Custom Models\"')) -eq "D:\Custom Models") "Option 3 strips quotes & trailing slash"
+    Assert-True ((& $runModelsChoice @('"E:\DirectDrop"')) -eq "E:\DirectDrop") "Direct pasted/dragged path accepted"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

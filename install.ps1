@@ -87,6 +87,14 @@ $MSG = @{
         no_write_perm       = "\u76ee\u5f55\u65e0\u5199\u5165\u6743\u9650: {0}"
         hint_gamedir_perm   = "\u63d0\u793a\uff1a\u5982\u679c\u6e38\u620f\u4f4d\u4e8e Program Files \u7b49\u53d7\u4fdd\u62a4\u76ee\u5f55\uff0c\u8bf7\u53f3\u952e\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u8fd0\u884c PowerShell\uff0c\u6216\u5c06\u6e38\u620f\u79fb\u81f3\u975e\u7cfb\u7edf\u76d8 Steam \u5e93\uff1b\u82e5\u88ab\u5b89\u5168\u8f6f\u4ef6\u62e6\u622a\uff0c\u8bf7\u6682\u65f6\u653e\u884c\u3002"
         hint_modelsdir_perm = "\u63d0\u793a\uff1a\u8bf7\u68c0\u67e5\u5b89\u5168\u8f6f\u4ef6\uff08\u5982\u53d7\u63a7\u6587\u4ef6\u5939\u8bbf\u95ee\uff09\u6216\u76ee\u5f55\u6240\u6709\u8005\u6743\u9650\uff0c\u4e5f\u53ef\u901a\u8fc7 -modelsdir \u6307\u5b9a\u5176\u4ed6\u53ef\u5199\u76ee\u5f55\uff08\u4f8b\u5982 D:\SpireAdvisor\models\uff09\u3002"
+        models_dir_title    = "\u8bf7\u9009\u62e9\u6a21\u578b\u6743\u91cd (.pt) \u5b89\u88c5\u76ee\u5f55\uff1a"
+        models_dir_1        = "  [1] \u9ed8\u8ba4\u7528\u6237\u76ee\u5f55\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\u5373\u53ef\uff09: {0}"
+        models_dir_2        = "  [2] \u6e38\u620f Mod \u76ee\u5f55\u5185: {0}"
+        models_dir_3        = "  [3] \u81ea\u5b9a\u4e49\u76ee\u5f55\uff08\u624b\u52a8\u8f93\u5165\u6216\u62d6\u5165\u6587\u4ef6\u5939\uff09"
+        models_dir_prompt   = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
+        models_dir_input    = "\u8bf7\u8f93\u5165\u6216\u62d6\u5165\u6a21\u578b\u5b89\u88c5\u76ee\u5f55\u8def\u5f84"
+        models_dir_empty    = "\u672a\u8f93\u5165\u6709\u6548\u7684\u6a21\u578b\u76ee\u5f55\u8def\u5f84\u3002"
+        models_dir_invalid  = "\u65e0\u6548\u7684\u6a21\u578b\u76ee\u5f55\u9009\u9879: {0}"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -112,6 +120,14 @@ $MSG = @{
         no_write_perm       = "No write permission for directory: {0}"
         hint_gamedir_perm   = "Hint: If the game is in a protected folder like Program Files, run PowerShell as Administrator or move the game to another Steam library; if blocked by antivirus/Controlled Folder Access, allow PowerShell."
         hint_modelsdir_perm = "Hint: Check antivirus/Controlled Folder Access or folder ownership, or pass -modelsdir to specify another writable path (e.g. D:\SpireAdvisor\models)."
+        models_dir_title    = "Choose installation directory for model weights (.pt):"
+        models_dir_1        = "  [1] Default user directory (recommended, press Enter): {0}"
+        models_dir_2        = "  [2] Inside game mod folder: {0}"
+        models_dir_3        = "  [3] Custom directory (type or drag-and-drop folder)"
+        models_dir_prompt   = "Choose an option [1-3, default 1]"
+        models_dir_input    = "Enter or drag-and-drop models directory path"
+        models_dir_empty    = "No valid models directory path entered."
+        models_dir_invalid  = "Invalid models directory option: {0}"
     }
 }
 
@@ -579,6 +595,35 @@ function Assert-DirectoryWritable {
     }
 }
 
+function Resolve-ModelsDirInteractive {
+    param([string]$default_models_dir, [string]$game_root)
+    $modLocalModelsDir = [System.IO.Path]::Combine($game_root, "mods\SpireAdvisor\models")
+    Write-Host ""
+    Write-Host (T "models_dir_title") -ForegroundColor Cyan
+    Write-Host (T "models_dir_1" @($default_models_dir))
+    Write-Host (T "models_dir_2" @($modLocalModelsDir))
+    Write-Host (T "models_dir_3")
+    $choice = (Read-Host (T "models_dir_prompt")).Trim()
+    if (-not $choice -or $choice -eq "1") {
+        return $default_models_dir
+    }
+    if ($choice -eq "2") {
+        return $modLocalModelsDir
+    }
+    if ($choice -eq "3") {
+        $custom = (Read-Host (T "models_dir_input")).Trim().Trim('"').TrimEnd('\', '/')
+        if (-not $custom) {
+            throw (T "models_dir_empty")
+        }
+        return $custom
+    }
+    $directPath = $choice.Trim('"').TrimEnd('\', '/')
+    if ($directPath -match '^[A-Za-z]:\\' -or $directPath -match '^\\\\') {
+        return $directPath
+    }
+    throw (T "models_dir_invalid" @($choice))
+}
+
 # ==================== Main ====================
 $resolvedModelsDir = if ($modelsdir) { $modelsdir } else { Join-Path $env:LOCALAPPDATA "SpireAdvisor\models" }
 
@@ -621,6 +666,10 @@ if (-not $localadvisorzip) {
 }
 
 Assert-GameVersion -game_root $resolvedGameDir -expected_version $expectedGameVer
+
+if ((-not $modelsdir) -and (-not $yes) -and (-not ($normalizedRoles -contains "none"))) {
+    $resolvedModelsDir = Resolve-ModelsDirInteractive -default_models_dir $resolvedModelsDir -game_root $resolvedGameDir
+}
 
 $netRelease = $null
 if ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath)) {
