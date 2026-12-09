@@ -116,13 +116,13 @@ echo "[Test 7] Interactive move models & uninstall models only..."
 sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes
 # Interactive run with --models-dir specified: choose 3 (move), then 3 (custom), then NEW_MODELS_DIR
 NEW_MODELS_DIR="$TMP_ROOT/MovedModels/models"
-printf '3\n3\n%s\n' "$NEW_MODELS_DIR" | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en
+printf '3\n3\n%s\n' "$NEW_MODELS_DIR" | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang en
 assert_not_exists "$MODELS_DIR"
 assert_exists "$NEW_MODELS_DIR/IRONCLAD-test.pt"
 assert_exists "$NEW_MODELS_DIR/SILENT-test.pt"
 
 # Interactive run pointing to NEW_MODELS_DIR: choose 4 (uninstall models only)
-printf '4\n' | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$NEW_MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en
+printf '4\n' | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$NEW_MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang en
 assert_not_exists "$NEW_MODELS_DIR"
 assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
 
