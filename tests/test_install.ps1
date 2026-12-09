@@ -160,6 +160,41 @@ try {
     Assert-True ((& $runModelsChoice @("3", '"D:\Custom Models\"')) -eq "D:\Custom Models") "Option 3 strips quotes & trailing slash"
     Assert-True ((& $runModelsChoice @('"E:\DirectDrop"')) -eq "E:\DirectDrop") "Direct pasted/dragged path accepted"
 
+    # Test 9: Move-ModelsDirectory and Invoke-UninstallModelsOnly
+    Write-Host "[Test 9] Move models directory & uninstall models only..."
+    $srcModels = Join-Path $tmpRoot "MoveSrc\models"
+    $dstModels = Join-Path $tmpRoot "MoveDst\models"
+    New-Item -ItemType Directory -Force -Path $srcModels | Out-Null
+    Set-Content -Path (Join-Path $srcModels "IRONCLAD-test.pt") -Value "pt-data-1"
+    Set-Content -Path (Join-Path $srcModels "SILENT-test.pt") -Value "pt-data-2"
+    $assertWritableAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-DirectoryWritable' }, $false)
+    $moveFnAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Move-ModelsDirectory' }, $false)
+    $uninstModelsAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-UninstallModelsOnly' }, $false)
+    Assert-True ($null -ne $moveFnAst -and $null -ne $uninstModelsAst) "Found Move-ModelsDirectory and Invoke-UninstallModelsOnly ASTs"
+    & {
+        $ErrorActionPreference = "Stop"
+        function T($k, $a = @()) { return $k }
+        function Write-Ok($m) {}
+        function Write-Warn($m) {}
+        Invoke-Expression $assertWritableAst.Extent.Text
+        Invoke-Expression $moveFnAst.Extent.Text
+        Invoke-Expression $uninstModelsAst.Extent.Text
+        Move-ModelsDirectory -source_dir $srcModels -target_dir $dstModels
+    }
+    Assert-True (-not (Test-Path $srcModels)) "Empty source models dir removed after move"
+    Assert-True (Test-Path (Join-Path $dstModels "IRONCLAD-test.pt")) "IRONCLAD-test.pt moved to dst"
+    Assert-True (Test-Path (Join-Path $dstModels "SILENT-test.pt")) "SILENT-test.pt moved to dst"
+
+    & {
+        $ErrorActionPreference = "Stop"
+        function T($k, $a = @()) { return $k }
+        function Write-Ok($m) {}
+        function Write-Warn($m) {}
+        Invoke-Expression $uninstModelsAst.Extent.Text
+        Invoke-UninstallModelsOnly -target_models_dir $dstModels
+    }
+    Assert-True (-not (Test-Path $dstModels)) "Models uninstalled and empty dst dir removed"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

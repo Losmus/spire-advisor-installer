@@ -72,9 +72,11 @@ $MSG = @{
         weights_up_to_date  = "\u6a21\u578b\u6743\u91cd\u5df2\u662f\u6700\u65b0\u4e14 SHA-256 \u6821\u9a8c\u5b8c\u6574\u3002"
         already_installed   = "\u68c0\u6d4b\u5230 SpireAdvisor (v{0}) \u53ca\u6a21\u578b\u6743\u91cd\u5747\u5df2\u5b89\u88c5\u4e14\u662f\u6700\u65b0\u7248\uff1a"
         menu_1              = "  [1] \u4fdd\u6301\u73b0\u72b6\u5e76\u9000\u51fa\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\u5373\u53ef\uff09"
-        menu_2              = "  [2] \u5f3a\u5236\u91cd\u65b0\u5b89\u88c5 / \u4fee\u590d\uff08\u5982\u9047\u5f02\u5e38\u6216\u95ea\u9000\u53ef\u9009\u6b64\u9879\uff09"
-        menu_3              = "  [3] \u5378\u8f7d SpireAdvisor"
-        menu_prompt         = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
+        menu_2                = "  [2] \u5f3a\u5236\u91cd\u65b0\u5b89\u88c5 / \u4fee\u590d\uff08\u5982\u9047\u5f02\u5e38\u6216\u95ea\u9000\u53ef\u9009\u6b64\u9879\uff09"
+        menu_3                = "  [3] \u79fb\u52a8\u6a21\u578b\u76ee\u5f55\uff08\u8fc1\u79fb\u5230\u7528\u6237\u76ee\u5f55 / \u6e38\u620f\u76ee\u5f55 / \u81ea\u5b9a\u4e49\u76ee\u5f55\uff09"
+        menu_4                = "  [4] \u4ec5\u5378\u8f7d\u6a21\u578b\uff08\u4fdd\u7559\u6e38\u620f Mod\uff09"
+        menu_5                = "  [5] \u5378\u8f7d SpireAdvisor"
+        menu_prompt           = "\u8bf7\u8f93\u5165\u9009\u9879 [1-5\uff0c\u9ed8\u8ba4 1]"
         menu_keep           = "\u5df2\u4fdd\u6301\u73b0\u72b6\uff0c\u672a\u505a\u6539\u52a8\u3002"
         menu_invalid        = "\u65e0\u6548\u9009\u9879\uff0c\u5df2\u9000\u51fa\u3002"
         repairing_mod       = "\u68c0\u6d4b\u5230\u672c\u5730 Mod \u6587\u4ef6\u4e0d\u5b8c\u6574\u6216\u7248\u672c\u8fc7\u65e7\uff0c\u5c06\u81ea\u52a8\u4fee\u590d/\u5347\u7ea7..."
@@ -93,8 +95,15 @@ $MSG = @{
         models_dir_3        = "  [3] \u81ea\u5b9a\u4e49\u76ee\u5f55\uff08\u624b\u52a8\u8f93\u5165\u6216\u62d6\u5165\u6587\u4ef6\u5939\uff09"
         models_dir_prompt   = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
         models_dir_input    = "\u8bf7\u8f93\u5165\u6216\u62d6\u5165\u6a21\u578b\u5b89\u88c5\u76ee\u5f55\u8def\u5f84"
-        models_dir_empty    = "\u672a\u8f93\u5165\u6709\u6548\u7684\u6a21\u578b\u76ee\u5f55\u8def\u5f84\u3002"
-        models_dir_invalid  = "\u65e0\u6548\u7684\u6a21\u578b\u76ee\u5f55\u9009\u9879: {0}"
+        models_dir_empty      = "\u672a\u8f93\u5165\u6709\u6548\u7684\u6a21\u578b\u76ee\u5f55\u8def\u5f84\u3002"
+        models_dir_invalid    = "\u65e0\u6548\u7684\u6a21\u578b\u76ee\u5f55\u9009\u9879: {0}"
+        move_target_title     = "\u8bf7\u9009\u62e9\u6a21\u578b\u79fb\u52a8\u7684\u76ee\u6807\u76ee\u5f55\uff1a"
+        move_same_dir         = "\u76ee\u6807\u76ee\u5f55\u4e0e\u5f53\u524d\u76ee\u5f55\u76f8\u540c\uff0c\u65e0\u9700\u79fb\u52a8\u3002"
+        move_no_models        = "\u5728\u76ee\u5f55\u4e2d\u672a\u627e\u5230 .pt \u6a21\u578b\u6587\u4ef6: {0}"
+        move_done             = "\u5df2\u79fb\u52a8 {0} \u4e2a\u6a21\u578b\u6587\u4ef6: {1} -> {2}"
+        found_existing_models = "\u68c0\u6d4b\u5230 {0} \u5df2\u6709 {1} \u4e2a\u6a21\u578b\u6587\u4ef6\uff0c\u662f\u5426\u76f4\u63a5\u79fb\u52a8\u5230 {2}\uff08\u8df3\u8fc7\u91cd\u65b0\u4e0b\u8f7d\uff09\uff1f[Y/n]"
+        models_not_found      = "\u672a\u5728 {0} \u627e\u5230\u53ef\u5378\u8f7d\u7684\u6a21\u578b\u6587\u4ef6\u3002"
+        uninstall_models_done = "\u5df2\u5378\u8f7d {0} \u4e2a\u6a21\u578b\u6587\u4ef6\uff08\u76ee\u5f55: {1}\uff09\uff0c\u6e38\u620f Mod \u5df2\u4fdd\u7559\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -106,8 +115,10 @@ $MSG = @{
         already_installed   = "SpireAdvisor (v{0}) and model weights are already installed and up to date:"
         menu_1              = "  [1] Keep current installation and exit (recommended, press Enter)"
         menu_2              = "  [2] Force reinstall / repair (choose this if experiencing issues)"
-        menu_3              = "  [3] Uninstall SpireAdvisor"
-        menu_prompt         = "Choose an option [1-3, default 1]"
+        menu_3              = "  [3] Move models directory (to user dir / game dir / custom dir)"
+        menu_4              = "  [4] Uninstall models only (keep game mod)"
+        menu_5              = "  [5] Uninstall SpireAdvisor"
+        menu_prompt         = "Choose an option [1-5, default 1]"
         menu_keep           = "Kept existing installation without changes."
         menu_invalid        = "Invalid choice, exiting."
         repairing_mod       = "Detected incomplete or outdated local mod files; repairing/upgrading..."
@@ -128,6 +139,13 @@ $MSG = @{
         models_dir_input    = "Enter or drag-and-drop models directory path"
         models_dir_empty    = "No valid models directory path entered."
         models_dir_invalid  = "Invalid models directory option: {0}"
+        move_target_title     = "Choose target directory to move model weights (.pt) to:"
+        move_same_dir         = "Target directory is the same as the current directory; nothing to move."
+        move_no_models        = "No .pt model files found in: {0}"
+        move_done             = "Moved {0} model file(s): {1} -> {2}"
+        found_existing_models = "Found {1} existing model file(s) in {0}. Move them to {2} (skip re-download)? [Y/n]"
+        models_not_found      = "No model files found to uninstall in: {0}"
+        uninstall_models_done = "Uninstalled {0} model file(s) from {1} (game mod kept)."
     }
 }
 
@@ -596,10 +614,14 @@ function Assert-DirectoryWritable {
 }
 
 function Resolve-ModelsDirInteractive {
-    param([string]$default_models_dir, [string]$game_root)
+    param(
+        [string]$default_models_dir,
+        [string]$game_root,
+        [string]$title_key = "models_dir_title"
+    )
     $modLocalModelsDir = [System.IO.Path]::Combine($game_root, "mods\SpireAdvisor\models")
     Write-Host ""
-    Write-Host (T "models_dir_title") -ForegroundColor Cyan
+    Write-Host (T $title_key) -ForegroundColor Cyan
     Write-Host (T "models_dir_1" @($default_models_dir))
     Write-Host (T "models_dir_2" @($modLocalModelsDir))
     Write-Host (T "models_dir_3")
@@ -624,8 +646,75 @@ function Resolve-ModelsDirInteractive {
     throw (T "models_dir_invalid" @($choice))
 }
 
+function Move-ModelsDirectory {
+    param(
+        [string]$source_dir,
+        [string]$target_dir
+    )
+    $srcNorm = $source_dir.TrimEnd('\', '/')
+    $dstNorm = $target_dir.TrimEnd('\', '/')
+    if ($srcNorm -ieq $dstNorm) {
+        Write-Warn (T "move_same_dir")
+        return
+    }
+    if (-not (Test-Path -LiteralPath $srcNorm)) {
+        Write-Warn (T "move_no_models" @($srcNorm))
+        return
+    }
+    $ptFiles = @(Get-ChildItem -LiteralPath $srcNorm -Filter "*.pt" -File -ErrorAction SilentlyContinue)
+    if ($ptFiles.Count -eq 0) {
+        Write-Warn (T "move_no_models" @($srcNorm))
+        return
+    }
+    Assert-DirectoryWritable -target_path $dstNorm -hint (T "hint_modelsdir_perm")
+    if (-not (Test-Path -LiteralPath $dstNorm)) {
+        New-Item -ItemType Directory -Force -Path $dstNorm | Out-Null
+    }
+    $movedCount = 0
+    foreach ($f in $ptFiles) {
+        $destFile = [System.IO.Path]::Combine($dstNorm, $f.Name)
+        Copy-Item -LiteralPath $f.FullName -Destination $destFile -Force
+        if (-not (Test-Path -LiteralPath $destFile)) {
+            throw "Failed to copy $($f.Name) to $dstNorm"
+        }
+        $destInfo = Get-Item -LiteralPath $destFile
+        if ($destInfo.Length -ne $f.Length) {
+            throw "Size mismatch after copying $($f.Name) to $dstNorm"
+        }
+        Remove-Item -LiteralPath $f.FullName -Force
+        $movedCount++
+    }
+    $remaining = @(Get-ChildItem -LiteralPath $srcNorm -Force -ErrorAction SilentlyContinue)
+    if ($remaining.Count -eq 0) {
+        Remove-Item -LiteralPath $srcNorm -Force -ErrorAction SilentlyContinue
+    }
+    Write-Ok (T "move_done" @($movedCount, $srcNorm, $dstNorm))
+}
+
+function Invoke-UninstallModelsOnly {
+    param([string]$target_models_dir)
+    if (-not (Test-Path -LiteralPath $target_models_dir)) {
+        Write-Warn (T "models_not_found" @($target_models_dir))
+        return
+    }
+    $ptFiles = @(Get-ChildItem -LiteralPath $target_models_dir -Filter "*.pt" -File -ErrorAction SilentlyContinue)
+    if ($ptFiles.Count -eq 0) {
+        Write-Warn (T "models_not_found" @($target_models_dir))
+        return
+    }
+    foreach ($f in $ptFiles) {
+        Remove-Item -LiteralPath $f.FullName -Force
+    }
+    $remaining = @(Get-ChildItem -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue)
+    if ($remaining.Count -eq 0) {
+        Remove-Item -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue
+    }
+    Write-Ok (T "uninstall_models_done" @($ptFiles.Count, $target_models_dir))
+}
+
 # ==================== Main ====================
-$resolvedModelsDir = if ($modelsdir) { $modelsdir } else { Join-Path $env:LOCALAPPDATA "SpireAdvisor\models" }
+$defaultModelsDir = Join-Path $env:LOCALAPPDATA "SpireAdvisor\models"
+$resolvedModelsDir = if ($modelsdir) { $modelsdir } else { $defaultModelsDir }
 
 Write-Step (T "locating_game")
 $resolvedGameDir = Find-Sts2GameDir -explicit_dir $gamedir
@@ -669,6 +758,22 @@ Assert-GameVersion -game_root $resolvedGameDir -expected_version $expectedGameVe
 
 if ((-not $modelsdir) -and (-not $yes) -and (-not ($normalizedRoles -contains "none"))) {
     $resolvedModelsDir = Resolve-ModelsDirInteractive -default_models_dir $resolvedModelsDir -game_root $resolvedGameDir
+    $destHasPts = (Test-Path -LiteralPath $resolvedModelsDir) -and (@(Get-ChildItem -LiteralPath $resolvedModelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue).Count -gt 0)
+    if (-not $destHasPts) {
+        $knownDirs = @($defaultModelsDir, [System.IO.Path]::Combine($resolvedGameDir, "mods\SpireAdvisor\models"))
+        foreach ($kd in $knownDirs) {
+            if ($kd.TrimEnd('\', '/') -ine $resolvedModelsDir.TrimEnd('\', '/') -and (Test-Path -LiteralPath $kd)) {
+                $existingPts = @(Get-ChildItem -LiteralPath $kd -Filter "*.pt" -File -ErrorAction SilentlyContinue)
+                if ($existingPts.Count -gt 0) {
+                    $ans = (Read-Host (T "found_existing_models" @($kd, $existingPts.Count, $resolvedModelsDir))).Trim().ToLowerInvariant()
+                    if (-not $ans -or $ans -eq "y" -or $ans -eq "yes") {
+                        Move-ModelsDirectory -source_dir $kd -target_dir $resolvedModelsDir
+                    }
+                    break
+                }
+            }
+        }
+    }
 }
 
 $netRelease = $null
@@ -692,12 +797,20 @@ if ((-not $force) -and $modOk -and $weightsOk) {
     Write-Host (T "menu_1")
     Write-Host (T "menu_2")
     Write-Host (T "menu_3")
+    Write-Host (T "menu_4")
+    Write-Host (T "menu_5")
     $choice = (Read-Host (T "menu_prompt")).Trim()
     if (-not $choice) { $choice = "1" }
     switch ($choice) {
         "1" { Write-Ok (T "menu_keep"); return }
         "2" { $force = $true }
-        "3" { Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata; return }
+        "3" {
+            $moveTarget = Resolve-ModelsDirInteractive -default_models_dir $defaultModelsDir -game_root $resolvedGameDir -title_key "move_target_title"
+            Move-ModelsDirectory -source_dir $resolvedModelsDir -target_dir $moveTarget
+            return
+        }
+        "4" { Invoke-UninstallModelsOnly -target_models_dir $resolvedModelsDir; return }
+        "5" { Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata; return }
         default { Write-Warn (T "menu_invalid"); return }
     }
 }
