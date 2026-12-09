@@ -268,4 +268,41 @@ if (extract_zip "$EVIL_LINK_ZIP" "$TMP_ROOT/out_link") 2>/dev/null; then
     exit 1
 fi
 
+echo "[Test 10] Canonical same-dir move protection & upgrade rollback..."
+SAME_DIR_SRC="$TMP_ROOT/SameDirTest/models"
+mkdir -p -- "$SAME_DIR_SRC"
+printf 'keep-pt' > "$SAME_DIR_SRC/IRONCLAD-same.pt"
+# Run same_dir_path + move_models_dir via extracted helpers
+MOVE_HELPERS="$TMP_ROOT/move_helpers.sh"
+sed -n '/^count_pt_files()/,/^uninstall_models_only()/p' "$INSTALLER" | sed '$d' > "$MOVE_HELPERS"
+(
+    msg() { :; }
+    assert_dir_writable() { :; }
+    # shellcheck source=/dev/null
+    . "$MOVE_HELPERS"
+    move_models_dir "$SAME_DIR_SRC" "$SAME_DIR_SRC/../models"
+)
+assert_exists "$SAME_DIR_SRC/IRONCLAD-same.pt"
+
+# Verify cleanup() restores SAVED_MODELS and SAVED_CFG on aborted upgrade
+RB_WORK="$TMP_ROOT/rb_work"
+RB_MOD="$TMP_ROOT/rb_target_mod"
+mkdir -p -- "$RB_WORK/saved_models"
+printf 'saved-model' > "$RB_WORK/saved_models/IRONCLAD-rb.pt"
+printf '{"saved":1}' > "$RB_WORK/SpireAdvisor.config.json"
+(
+    WORK_DIR="$RB_WORK"
+    TARGET_MOD="$RB_MOD"
+    SAVED_MODELS="$RB_WORK/saved_models"
+    SAVED_CFG="$RB_WORK/SpireAdvisor.config.json"
+    CLEANUP_HELPER="$TMP_ROOT/cleanup_helper.sh"
+    sed -n '/^cleanup()/,/^}/p' "$INSTALLER" > "$CLEANUP_HELPER"
+    # shellcheck source=/dev/null
+    . "$CLEANUP_HELPER"
+    cleanup
+)
+assert_exists "$RB_MOD/models/IRONCLAD-rb.pt"
+assert_exists "$RB_MOD/SpireAdvisor.config.json"
+assert_not_exists "$RB_WORK"
+
 echo "ALL SH SMOKE TESTS PASSED!"

@@ -285,10 +285,28 @@ count_pt_files() {
     find "$dir_p" -maxdepth 1 -type f -name "*.pt" 2>/dev/null | wc -l | tr -d ' '
 }
 
+same_dir_path() {
+    dir_a="$1"
+    dir_b="$2"
+    [ "${dir_a%/}" = "${dir_b%/}" ] && return 0
+    [ -d "$dir_a" ] && [ -d "$dir_b" ] || return 1
+    real_a=$(CDPATH= cd -P -- "$dir_a" 2>/dev/null && pwd -P) || return 1
+    real_b=$(CDPATH= cd -P -- "$dir_b" 2>/dev/null && pwd -P) || return 1
+    [ "$real_a" = "$real_b" ] && return 0
+    low_a=$(printf '%s' "$real_a" | tr '[:upper:]' '[:lower:]')
+    low_b=$(printf '%s' "$real_b" | tr '[:upper:]' '[:lower:]')
+    if [ "$low_a" = "$low_b" ]; then
+        ino_a=$(ls -id -- "$real_a" 2>/dev/null | awk '{print $1}')
+        ino_b=$(ls -id -- "$real_b" 2>/dev/null | awk '{print $1}')
+        [ -n "$ino_a" ] && [ "$ino_a" = "$ino_b" ] && return 0
+    fi
+    return 1
+}
+
 move_models_dir() {
     src_dir="${1%/}"
     dst_dir="${2%/}"
-    if [ "$src_dir" = "$dst_dir" ]; then
+    if same_dir_path "$src_dir" "$dst_dir"; then
         msg move_same_dir
         return
     fi
@@ -299,6 +317,10 @@ move_models_dir() {
     fi
     assert_dir_writable "$dst_dir" hint_modelsdir_perm
     mkdir -p -- "$dst_dir"
+    if same_dir_path "$src_dir" "$dst_dir"; then
+        msg move_same_dir
+        return
+    fi
     moved=0
     for f in "$src_dir"/*.pt; do
         [ -f "$f" ] || continue
@@ -434,7 +456,26 @@ if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
     fi
 fi
 mkdir -p -- "$CACHE_DIR"
-cleanup() { rm -rf -- "$WORK_DIR"; }
+TARGET_MOD=""
+SAVED_CFG=""
+SAVED_MODELS=""
+cleanup() {
+    if [ -n "$TARGET_MOD" ]; then
+        if [ -n "$SAVED_MODELS" ] && [ -d "$SAVED_MODELS" ]; then
+            mkdir -p -- "$TARGET_MOD" 2>/dev/null || true
+            if [ ! -e "$TARGET_MOD/models" ]; then
+                mv -- "$SAVED_MODELS" "$TARGET_MOD/models" 2>/dev/null || true
+            fi
+        fi
+        if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
+            mkdir -p -- "$TARGET_MOD" 2>/dev/null || true
+            if [ ! -e "$TARGET_MOD/SpireAdvisor.config.json" ]; then
+                cp -p -- "$SAVED_CFG" "$TARGET_MOD/SpireAdvisor.config.json" 2>/dev/null || true
+            fi
+        fi
+    fi
+    rm -rf -- "$WORK_DIR"
+}
 trap cleanup EXIT
 
 BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.top/ https://ghproxy.net/"
@@ -1068,10 +1109,12 @@ else
 
     if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
         cp -p -- "$SAVED_CFG" "$TARGET_MOD/SpireAdvisor.config.json"
+        SAVED_CFG=""
     fi
     if [ -n "$SAVED_MODELS" ] && [ -d "$SAVED_MODELS" ]; then
         rm -rf -- "$TARGET_MOD/models"
         mv -- "$SAVED_MODELS" "$TARGET_MOD/models"
+        SAVED_MODELS=""
     fi
     echo "[OK] Installed SpireAdvisor into $TARGET_MOD"
 fi

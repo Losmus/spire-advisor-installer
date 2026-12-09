@@ -319,6 +319,28 @@ try {
         Assert-True $linkThrew "Symlink entry in zip must be rejected"
     }
 
+    # Test 12: Paths with [brackets] and canonical same-dir move protection
+    Write-Host "[Test 12] Bracket paths (-LiteralPath) & canonical same-dir move protection..."
+    $bracketGame = Join-Path $tmpRoot "Game[Test]\STS2"
+    $bracketModels = Join-Path $tmpRoot "Models[Test]\models"
+    [void][System.IO.Directory]::CreateDirectory($bracketGame)
+    [System.IO.File]::WriteAllText((Join-Path $bracketGame "release_info.json"), '{"version":"v0.114.0","commit":"a7b9a9c0"}')
+    & $installer -gamedir $bracketGame -modelsdir $bracketModels -localadvisorzip $advZip -localweightspath $wZip -lang en -yes
+    Assert-True (Test-Path -LiteralPath (Join-Path $bracketGame "mods\SpireAdvisor\SpireAdvisor.dll")) "Mod installed in [bracket] game path"
+    Assert-True (Test-Path -LiteralPath (Join-Path $bracketModels "IRONCLAD-test.pt")) "Weights installed in [bracket] models path"
+
+    $sameViaDotDot = Join-Path $bracketModels "..\models"
+    & {
+        $ErrorActionPreference = "Stop"
+        function T($k, $a = @()) { return $k }
+        function Write-Ok($m) {}
+        function Write-Warn($m) {}
+        Invoke-Expression $assertWritableAst.Extent.Text
+        Invoke-Expression $moveFnAst.Extent.Text
+        Move-ModelsDirectory -source_dir $bracketModels -target_dir $sameViaDotDot
+    }
+    Assert-True (Test-Path -LiteralPath (Join-Path $bracketModels "IRONCLAD-test.pt")) "Same-dir move via .. must preserve .pt files"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

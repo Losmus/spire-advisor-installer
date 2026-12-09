@@ -189,7 +189,7 @@ function Get-SteamLibraryPaths {
     foreach ($rk in $regKeys) {
         if (Test-Path $rk.Path) {
             $val = (Get-ItemProperty -Path $rk.Path -Name $rk.Name -ErrorAction SilentlyContinue).($rk.Name)
-            if ($val -and (Test-Path $val)) {
+            if ($val -and (Test-Path -LiteralPath $val)) {
                 $norm = $val.Replace('/', '\').TrimEnd('\')
                 if (-not $steamPaths.Contains($norm)) { $steamPaths.Add($norm) }
             }
@@ -200,8 +200,8 @@ function Get-SteamLibraryPaths {
     foreach ($sp in $steamPaths) {
         if (-not $libs.Contains($sp)) { $libs.Add($sp) }
         $vdf = Join-Path $sp "steamapps\libraryfolders.vdf"
-        if (Test-Path $vdf) {
-            $content = Get-Content -Path $vdf -Raw -Encoding UTF8
+        if (Test-Path -LiteralPath $vdf) {
+            $content = Get-Content -LiteralPath $vdf -Raw -Encoding UTF8
             $matches = [regex]::Matches($content, '"path"\s+"([^"]+)"')
             foreach ($m in $matches) {
                 $libPath = $m.Groups[1].Value.Replace('\\', '\').TrimEnd('\')
@@ -243,7 +243,7 @@ function Find-Sts2GameDir {
 
     $inputDir = Read-Host (T "prompt_game_dir")
     $inputDir = $inputDir.Trim().Trim('"').TrimEnd('\', '/')
-    if (-not $inputDir -or -not (Test-Path $inputDir)) {
+    if (-not $inputDir -or -not (Test-Path -LiteralPath $inputDir)) {
         throw "Invalid game directory: $inputDir"
     }
     return $inputDir
@@ -333,7 +333,7 @@ function Invoke-RawFetchBytes {
         Invoke-WebRequest -Uri $url -OutFile $dest_path -TimeoutSec $timeout_sec -UseBasicParsing -ErrorAction Stop | Out-Null
         return (Test-Path -LiteralPath $dest_path) -and ((Get-Item -LiteralPath $dest_path).Length -gt 0)
     } catch {
-        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+        Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
         return $false
     }
 }
@@ -353,7 +353,8 @@ function Get-VerifiedChecksumsManifest {
         foreach ($m in $mirrors) {
             $jUrl = Format-DownloadUrl -url $CHECKSUMS_RAW_URL -mirror_prefix $m
             $sUrl = Format-DownloadUrl -url $CHECKSUMS_SIG_RAW_URL -mirror_prefix $m
-            Remove-Item -Force -ErrorAction SilentlyContinue $jsonPath, $sigPath
+            Remove-Item -LiteralPath $jsonPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $sigPath -Force -ErrorAction SilentlyContinue
             if (Invoke-RawFetchBytes -url $jUrl -dest_path $jsonPath -timeout_sec 8) {
                 $anyJsonFetched = $true
                 if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8) {
@@ -376,7 +377,7 @@ function Get-VerifiedChecksumsManifest {
         return $null
     } finally {
         if (Test-Path -LiteralPath $tmpDir) {
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpDir
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -517,18 +518,18 @@ function Invoke-DownloadWithVerify {
     $expected_sha256 = $expected_sha256.ToLowerInvariant()
 
     $parent = Split-Path -Parent $dest_path
-    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
 
-    if ((-not $force_download) -and (Test-Path $dest_path) -and $expected_sha256) {
-        $existingHash = (Get-FileHash -Path $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ((-not $force_download) -and (Test-Path -LiteralPath $dest_path) -and $expected_sha256) {
+        $existingHash = (Get-FileHash -LiteralPath $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($existingHash -eq $expected_sha256) {
             Write-Ok "Cached file verified (SHA-256 match): $(Split-Path -Leaf $dest_path)"
             return
         }
     }
 
-    if ($force_download -and (Test-Path $dest_path)) {
-        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+    if ($force_download -and (Test-Path -LiteralPath $dest_path)) {
+        Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
     }
 
     $candidates = New-Object System.Collections.Generic.List[string]
@@ -548,14 +549,14 @@ function Invoke-DownloadWithVerify {
         $finalUrl = $candidates[$i]
         if (Invoke-SingleDownload -final_url $finalUrl -dest_path $dest_path) {
             if ($expected_sha256) {
-                $actual = (Get-FileHash -Path $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
+                $actual = (Get-FileHash -LiteralPath $dest_path -Algorithm SHA256).Hash.ToLowerInvariant()
                 if ($actual -eq $expected_sha256) {
                     Write-Ok "SHA-256 verified: $actual"
                     $downloaded = $true
                     break
                 }
                 Write-Warn "SHA-256 mismatch from $finalUrl (expected $expected_sha256, got $actual); discarding."
-                Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+                Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
             } else {
                 throw "Internal error: expected SHA-256 missing during download verification."
             }
@@ -577,10 +578,10 @@ function Assert-GameVersion {
         return
     }
     $releaseInfoPath = Join-Path $game_root "release_info.json"
-    if (-not (Test-Path $releaseInfoPath)) {
+    if (-not (Test-Path -LiteralPath $releaseInfoPath)) {
         throw "Missing release_info.json in $game_root. Cannot verify game version (use -skipversioncheck to bypass)."
     }
-    $info = Get-Content -Path $releaseInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $info = Get-Content -LiteralPath $releaseInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($info.version -ne $expected_version) {
         throw "Game version mismatch! Found '$($info.version)' in release_info.json, expected '$expected_version'. Use -skipversioncheck to force."
     }
@@ -597,13 +598,13 @@ function Test-ModUpToDate {
         "vocab\vocab.json"
     )
     foreach ($rel in $required) {
-        if (-not (Test-Path (Join-Path $modDir $rel))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $modDir $rel))) {
             return $false
         }
     }
     if (-not $expected_mod_version) { return $true }
     try {
-        $manifest = Get-Content -Path (Join-Path $modDir "SpireAdvisor.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        $manifest = Get-Content -LiteralPath (Join-Path $modDir "SpireAdvisor.json") -Raw -Encoding UTF8 | ConvertFrom-Json
         $localVer = ([string]$manifest.version).Trim().TrimStart('v')
         $targetVer = $expected_mod_version.Trim().TrimStart('v')
         return ($localVer -eq $targetVer)
@@ -619,7 +620,7 @@ function Test-WeightsUpToDate {
         [object]$net_release
     )
     if ($normalized_roles -contains "none") { return $true }
-    if (-not (Test-Path $target_models_dir)) { return $false }
+    if (-not (Test-Path -LiteralPath $target_models_dir)) { return $false }
 
     $checksumMap = Get-PtChecksumsFromReleaseBody -body $net_release.body
     if ($checksumMap.Count -eq 0) { return $false }
@@ -639,8 +640,8 @@ function Test-WeightsUpToDate {
     if ($expectedFiles.Count -eq 0) { return $false }
     foreach ($fname in $expectedFiles) {
         $fpath = Join-Path $target_models_dir $fname
-        if (-not (Test-Path $fpath)) { return $false }
-        $actual = (Get-FileHash -Path $fpath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (-not (Test-Path -LiteralPath $fpath)) { return $false }
+        $actual = (Get-FileHash -LiteralPath $fpath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $checksumMap[$fname]) { return $false }
     }
     return $true
@@ -745,17 +746,17 @@ function Install-ModFromZip {
     if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force }
     Expand-ZipSafely -zip_path $zip_path -dest_dir $extractDir
 
-    $dllFile = Get-ChildItem -Path $extractDir -Recurse -Filter "SpireAdvisor.dll" | Select-Object -First 1
+    $dllFile = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter "SpireAdvisor.dll" | Select-Object -First 1
     if (-not $dllFile) {
         throw "Invalid SpireAdvisor archive: SpireAdvisor.dll not found inside $zip_path"
     }
     $sourceModDir = $dllFile.DirectoryName
-    if (-not (Test-Path (Join-Path $sourceModDir "SpireAdvisor.json"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $sourceModDir "SpireAdvisor.json"))) {
         throw "Invalid SpireAdvisor archive: SpireAdvisor.json missing next to SpireAdvisor.dll"
     }
 
     $modsRoot = Join-Path $game_root "mods"
-    if (-not (Test-Path $modsRoot)) { New-Item -ItemType Directory -Force -Path $modsRoot | Out-Null }
+    if (-not (Test-Path -LiteralPath $modsRoot)) { New-Item -ItemType Directory -Force -Path $modsRoot | Out-Null }
     $targetModDir = Join-Path $modsRoot "SpireAdvisor"
 
     $backupDir = Join-Path $work_dir "mod_backup"
@@ -764,36 +765,36 @@ function Install-ModFromZip {
     $savedModels = $null
 
     try {
-        if (Test-Path $targetModDir) {
+        if (Test-Path -LiteralPath $targetModDir) {
             $cfgPath = Join-Path $targetModDir "SpireAdvisor.config.json"
-            if (Test-Path $cfgPath) {
+            if (Test-Path -LiteralPath $cfgPath) {
                 $savedCfg = Join-Path $backupDir "SpireAdvisor.config.json"
-                Copy-Item -Force $cfgPath $savedCfg
+                Copy-Item -LiteralPath $cfgPath -Destination $savedCfg -Force
             }
             $localModels = Join-Path $targetModDir "models"
-            if (Test-Path $localModels) {
+            if (Test-Path -LiteralPath $localModels) {
                 $savedModels = Join-Path $backupDir "models"
-                Move-Item -Force $localModels $savedModels
+                Move-Item -LiteralPath $localModels -Destination $savedModels -Force
             }
-            Remove-Item -Recurse -Force $targetModDir
+            Remove-Item -LiteralPath $targetModDir -Recurse -Force
         }
 
-        Copy-Item -Recurse -Force $sourceModDir $targetModDir
+        Copy-Item -LiteralPath $sourceModDir -Destination $targetModDir -Recurse -Force
 
-        if ($savedCfg -and (Test-Path $savedCfg)) {
-            Copy-Item -Force $savedCfg (Join-Path $targetModDir "SpireAdvisor.config.json")
+        if ($savedCfg -and (Test-Path -LiteralPath $savedCfg)) {
+            Copy-Item -LiteralPath $savedCfg -Destination (Join-Path $targetModDir "SpireAdvisor.config.json") -Force
             Write-Ok "Preserved existing SpireAdvisor.config.json"
         }
-        if ($savedModels -and (Test-Path $savedModels)) {
+        if ($savedModels -and (Test-Path -LiteralPath $savedModels)) {
             $destLocalModels = Join-Path $targetModDir "models"
-            if (Test-Path $destLocalModels) { Remove-Item -Recurse -Force $destLocalModels }
-            Move-Item -Force $savedModels $destLocalModels
+            if (Test-Path -LiteralPath $destLocalModels) { Remove-Item -LiteralPath $destLocalModels -Recurse -Force }
+            Move-Item -LiteralPath $savedModels -Destination $destLocalModels -Force
             Write-Ok "Preserved existing mod-local models/ directory"
         }
     } catch {
-        if ($savedModels -and (Test-Path $savedModels)) {
+        if ($savedModels -and (Test-Path -LiteralPath $savedModels)) {
             New-Item -ItemType Directory -Force -Path $targetModDir | Out-Null
-            Move-Item -Force $savedModels (Join-Path $targetModDir "models")
+            Move-Item -LiteralPath $savedModels -Destination (Join-Path $targetModDir "models") -Force
         }
         throw
     }
@@ -803,31 +804,31 @@ function Install-ModFromZip {
 
 function Install-WeightsFromLocal {
     param([string]$local_path, [string]$target_models_dir, [string]$work_dir)
-    if (-not (Test-Path $local_path)) {
+    if (-not (Test-Path -LiteralPath $local_path)) {
         throw "Local weights path not found: $local_path"
     }
     New-Item -ItemType Directory -Force -Path $target_models_dir | Out-Null
 
-    $item = Get-Item $local_path
+    $item = Get-Item -LiteralPath $local_path
     if ($item.PSIsContainer) {
-        $pts = Get-ChildItem -Path $local_path -Filter "*.pt"
+        $pts = Get-ChildItem -LiteralPath $local_path -Filter "*.pt"
         if (-not $pts) { throw "No .pt files found in $local_path" }
         foreach ($pt in $pts) {
-            Copy-Item -Force $pt.FullName (Join-Path $target_models_dir $pt.Name)
+            Copy-Item -LiteralPath $pt.FullName -Destination (Join-Path $target_models_dir $pt.Name) -Force
             Write-Ok "Copied $($pt.Name)"
         }
     } elseif ($item.Extension -eq ".zip") {
         $wExtract = Join-Path $work_dir "weights_extract"
         if (Test-Path -LiteralPath $wExtract) { Remove-Item -LiteralPath $wExtract -Recurse -Force }
         Expand-ZipSafely -zip_path $local_path -dest_dir $wExtract
-        $pts = Get-ChildItem -Path $wExtract -Recurse -Filter "*.pt"
+        $pts = Get-ChildItem -LiteralPath $wExtract -Recurse -Filter "*.pt"
         if (-not $pts) { throw "No .pt files found inside $local_path" }
         foreach ($pt in $pts) {
-            Copy-Item -Force $pt.FullName (Join-Path $target_models_dir $pt.Name)
+            Copy-Item -LiteralPath $pt.FullName -Destination (Join-Path $target_models_dir $pt.Name) -Force
             Write-Ok "Installed $($pt.Name)"
         }
     } elseif ($item.Extension -eq ".pt") {
-        Copy-Item -Force $item.FullName (Join-Path $target_models_dir $item.Name)
+        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $target_models_dir $item.Name) -Force
         Write-Ok "Copied $($item.Name)"
     } else {
         throw "Unsupported -localweightspath format (expected .zip, .pt, or folder): $local_path"
@@ -926,8 +927,8 @@ function Move-ModelsDirectory {
         [string]$source_dir,
         [string]$target_dir
     )
-    $srcNorm = $source_dir.TrimEnd('\', '/')
-    $dstNorm = $target_dir.TrimEnd('\', '/')
+    $srcNorm = [System.IO.Path]::GetFullPath($source_dir).TrimEnd('\', '/')
+    $dstNorm = [System.IO.Path]::GetFullPath($target_dir).TrimEnd('\', '/')
     if ($srcNorm -ieq $dstNorm) {
         Write-Warn (T "move_same_dir")
         return
@@ -948,6 +949,9 @@ function Move-ModelsDirectory {
     $movedCount = 0
     foreach ($f in $ptFiles) {
         $destFile = [System.IO.Path]::Combine($dstNorm, $f.Name)
+        if ([System.IO.Path]::GetFullPath($f.FullName) -ieq [System.IO.Path]::GetFullPath($destFile)) {
+            continue
+        }
         Copy-Item -LiteralPath $f.FullName -Destination $destFile -Force
         if (-not (Test-Path -LiteralPath $destFile)) {
             throw "Failed to copy $($f.Name) to $dstNorm"
@@ -1120,7 +1124,7 @@ try {
     if ((-not $force) -and $modOk) {
         Write-Ok (T "skip_mod_step" @($targetModVersion))
     } else {
-        if ((Test-Path (Join-Path $resolvedGameDir "mods\SpireAdvisor")) -and (-not $force)) {
+        if ((Test-Path -LiteralPath (Join-Path $resolvedGameDir "mods\SpireAdvisor")) -and (-not $force)) {
             Write-Warn (T "repairing_mod")
         }
         $advisorZipPath = $localadvisorzip
@@ -1187,7 +1191,7 @@ try {
     Write-Host "    Models path: $resolvedModelsDir"
     Write-Host "    $(T 'next_step')"
 } finally {
-    if (Test-Path $workDir) {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $workDir
+    if (Test-Path -LiteralPath $workDir) {
+        Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
