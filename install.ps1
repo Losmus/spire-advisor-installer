@@ -53,6 +53,13 @@ $HF_WEIGHTS_MIRRORS = @(
     "https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
 )
 
+$CHECKSUMS_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json"
+$CHECKSUMS_SIG_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
+# Set to RSAKeyValue XML from `.github/scripts/keygen.py` once CHECKSUMS_SIGNING_KEY is configured.
+$CHECKSUMS_PUBLIC_KEY_XML = "<RSAKeyValue><Modulus>4mRydknI8rZo2p8KcRqbqtsINcBmwQn5NkgrBIzsAV5UbaSX0O8KWRDJch/EUoOsiJxqPLeOmGxqu0Q+7nrDchXxKZEl28FFyJsrc11dEMJUAD76v4kWfalL3yXWtdjPHOusY2LsIfTShCLSrDpdZbOqyFAusEpFncfhBpuGPdun/+fCESX3w6Xw2lzFMWeMjmsfVJN4dtbeLgdeFa5XxBQ4C3eqdPiyYltHdgvQjHccLckCcTSiK1LbF8BXJXgV5aRWYD9P+70kgOKJCfrTXCHJd7K1t6pa/VZeG7amlrI6JIOaNhcJ42YDl4HZgMaDf3dL5tHPATEZrvwhwibKHQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>"
+$ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._-]+$'
+$ALLOWED_DOWNLOAD_URL_REGEX = '^https://github\.com/(YuuLuo|Losmus)/'
+
 function Resolve-UiLang {
     param([string]$explicit_lang)
     if ($explicit_lang -eq "zh" -or $explicit_lang -eq "en") { return $explicit_lang }
@@ -216,7 +223,7 @@ function Find-Sts2GameDir {
     param([string]$explicit_dir)
     if ($explicit_dir) {
         $d = $explicit_dir.TrimEnd('\', '/')
-        if (-not (Test-Path $d)) {
+        if (-not (Test-Path -LiteralPath $d)) {
             throw "Specified -gamedir does not exist: $d"
         }
         return $d
@@ -265,8 +272,135 @@ function Get-CandidateMirrors {
     return $list
 }
 
+function Assert-SafeAssetName {
+    param([string]$name)
+    if ([string]::IsNullOrWhiteSpace($name) -or $name -eq "." -or $name -eq ".." -or ($name -notmatch $ALLOWED_ASSET_NAME_REGEX)) {
+        throw "Unsafe asset filename rejected: '$name'"
+    }
+    return $name
+}
+
+function Assert-TrustedDownloadUrl {
+    param([string]$url)
+    if ([string]::IsNullOrWhiteSpace($url) -or ($url -notmatch $ALLOWED_DOWNLOAD_URL_REGEX)) {
+        throw "Untrusted download URL rejected: '$url'"
+    }
+    return $url
+}
+
+function Test-ChecksumsSignature {
+    param([string]$json_path, [string]$sig_path, [string]$pub_key_xml)
+    if (-not $pub_key_xml -or -not (Test-Path -LiteralPath $json_path) -or -not (Test-Path -LiteralPath $sig_path)) {
+        return $false
+    }
+    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+    try {
+        $rsa.FromXmlString($pub_key_xml)
+        $dataBytes = [System.IO.File]::ReadAllBytes($json_path)
+        $sigBytes = [System.IO.File]::ReadAllBytes($sig_path)
+        $sha256Oid = [System.Security.Cryptography.CryptoConfig]::MapNameToOID("SHA256")
+        return $rsa.VerifyData($dataBytes, $sha256Oid, $sigBytes)
+    } catch {
+        return $false
+    } finally {
+        $rsa.Dispose()
+    }
+}
+
+function Invoke-RawFetchBytes {
+    param([string]$url, [string]$dest_path, [int]$timeout_sec = 8)
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $dest_path -TimeoutSec $timeout_sec -UseBasicParsing -ErrorAction Stop | Out-Null
+        return (Test-Path -LiteralPath $dest_path) -and ((Get-Item -LiteralPath $dest_path).Length -gt 0)
+    } catch {
+        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+        return $false
+    }
+}
+
+function Get-VerifiedChecksumsManifest {
+    param([string]$explicit_mirror)
+    if ([string]::IsNullOrWhiteSpace($CHECKSUMS_PUBLIC_KEY_XML)) {
+        return $null
+    }
+    $tmpDir = Join-Path $env:TEMP ("SpireAdvisorManifest_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    try {
+        $jsonPath = Join-Path $tmpDir "checksums.json"
+        $sigPath = Join-Path $tmpDir "checksums.json.sig"
+        $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
+        $anyJsonFetched = $false
+        foreach ($m in $mirrors) {
+            $jUrl = Format-DownloadUrl -url $CHECKSUMS_RAW_URL -mirror_prefix $m
+            $sUrl = Format-DownloadUrl -url $CHECKSUMS_SIG_RAW_URL -mirror_prefix $m
+            Remove-Item -Force -ErrorAction SilentlyContinue $jsonPath, $sigPath
+            if (Invoke-RawFetchBytes -url $jUrl -dest_path $jsonPath -timeout_sec 8) {
+                $anyJsonFetched = $true
+                if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8) {
+                    if (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $CHECKSUMS_PUBLIC_KEY_XML) {
+                        $rawJson = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8
+                        return ($rawJson | ConvertFrom-Json)
+                    }
+                    Write-Warn "Checksums signature verification failed from $jUrl; trying next source."
+                }
+            }
+        }
+        if ($anyJsonFetched) {
+            throw "SECURITY ERROR: checksums.json was fetched but signature verification failed across all sources."
+        }
+        return $null
+    } finally {
+        if (Test-Path -LiteralPath $tmpDir) {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpDir
+        }
+    }
+}
+
+function Convert-ManifestToRelease {
+    param($manifest, [string]$repo, [string]$tag)
+    if ($null -eq $manifest -or $null -eq $manifest.repos) { return $null }
+    $repoProp = $manifest.repos.PSObject.Properties[$repo]
+    if ($null -eq $repoProp) { return $null }
+    $repoObj = $repoProp.Value
+    $resolvedTag = if (-not $tag -or $tag -eq "latest") { [string]$repoObj.latest } else { $tag }
+    if (-not $resolvedTag -or $null -eq $repoObj.releases) { return $null }
+    $relProp = $repoObj.releases.PSObject.Properties[$resolvedTag]
+    if ($null -eq $relProp) { return $null }
+    $relObj = $relProp.Value
+    if ($null -eq $relObj.assets) { return $null }
+
+    $assetList = New-Object System.Collections.Generic.List[object]
+    $bodyLines = New-Object System.Collections.Generic.List[string]
+    foreach ($ap in $relObj.assets.PSObject.Properties) {
+        $aName = Assert-SafeAssetName -name ([string]$ap.Name)
+        $aUrl = Assert-TrustedDownloadUrl -url ([string]$ap.Value.url)
+        $aSha = [string]$ap.Value.sha256
+        if (-not ($aSha -match '^[0-9a-fA-F]{64}$')) {
+            throw "Invalid SHA-256 in signed manifest for $repo ($resolvedTag) asset $aName"
+        }
+        $aShaLower = $aSha.ToLowerInvariant()
+        $assetList.Add([PSCustomObject]@{
+            name                 = $aName
+            browser_download_url = $aUrl
+            sha256               = $aShaLower
+        })
+        $bodyLines.Add("$aShaLower  $aName")
+    }
+    return [PSCustomObject]@{
+        tag_name = $resolvedTag
+        assets   = $assetList.ToArray()
+        body     = ($bodyLines -join "`n")
+    }
+}
+
 function Get-GitHubRelease {
-    param([string]$repo, [string]$tag, [string]$explicit_mirror)
+    param([string]$repo, [string]$tag, $manifest = $null)
+    if ($null -ne $manifest) {
+        $fromManifest = Convert-ManifestToRelease -manifest $manifest -repo $repo -tag $tag
+        if ($null -ne $fromManifest) {
+            return $fromManifest
+        }
+    }
     $endpoint = if ($tag -eq "latest" -or -not $tag) {
         "https://api.github.com/repos/$repo/releases/latest"
     } else {
@@ -276,20 +410,11 @@ function Get-GitHubRelease {
         "User-Agent" = "spire-advisor-installer"
         "Accept"     = "application/vnd.github+json"
     }
-    $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
-    $lastErr = $null
-    foreach ($m in $mirrors) {
-        $u = Format-DownloadUrl -url $endpoint -mirror_prefix $m
-        try {
-            return Invoke-RestMethod -Uri $u -Headers $headers -TimeoutSec 20
-        } catch {
-            $lastErr = $_
-            if ($m -eq "" -and $mirrors.Count -gt 1) {
-                Write-Warn (T "try_mirror" @($mirrors[1]))
-            }
-        }
+    try {
+        return Invoke-RestMethod -Uri $endpoint -Headers $headers -TimeoutSec 8
+    } catch {
+        throw "Failed to fetch release info directly from api.github.com for $repo ($tag): $_"
     }
-    throw "Failed to fetch release info for $repo ($tag): $lastErr"
 }
 
 function Find-Sha256InReleaseBody {
@@ -354,6 +479,12 @@ function Invoke-DownloadWithVerify {
         [string[]]$preferred_urls = @(),
         [switch]$force_download
     )
+    [void](Assert-TrustedDownloadUrl -url $url)
+    if (-not $expected_sha256 -or ($expected_sha256 -notmatch '^[0-9a-fA-F]{64}$')) {
+        throw "Refusing to download $(Split-Path -Leaf $dest_path): missing or invalid expected SHA-256 checksum."
+    }
+    $expected_sha256 = $expected_sha256.ToLowerInvariant()
+
     $parent = Split-Path -Parent $dest_path
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
 
@@ -395,9 +526,7 @@ function Invoke-DownloadWithVerify {
                 Write-Warn "SHA-256 mismatch from $finalUrl (expected $expected_sha256, got $actual); discarding."
                 Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
             } else {
-                Write-Warn "No SHA-256 found in release notes for $(Split-Path -Leaf $dest_path); skipped hash check."
-                $downloaded = $true
-                break
+                throw "Internal error: expected SHA-256 missing during download verification."
             }
         }
         if ($i + 1 -lt $candidates.Count) {
@@ -489,21 +618,55 @@ function Test-WeightsUpToDate {
 function Invoke-Uninstall {
     param([string]$game_root, [string]$target_models_dir, [switch]$purge)
     $modTarget = Join-Path $game_root "mods\SpireAdvisor"
-    if (Test-Path $modTarget) {
-        Remove-Item -Recurse -Force $modTarget
+    if (Test-Path -LiteralPath $modTarget) {
+        Remove-Item -LiteralPath $modTarget -Recurse -Force
         Write-Ok "Removed mod directory: $modTarget"
     } else {
         Write-Warn "Mod directory not found (already removed): $modTarget"
     }
 
+    $defaultDataDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "SpireAdvisor" } else { "" }
+    $defaultModelsDir = if ($defaultDataDir) { Join-Path $defaultDataDir "models" } else { "" }
+
     if ($purge) {
-        $appDataDir = Split-Path -Parent $target_models_dir
-        if (Test-Path $appDataDir) {
-            Remove-Item -Recurse -Force $appDataDir
-            Write-Ok "Purged data directory: $appDataDir"
+        if ($defaultDataDir -and (Test-Path -LiteralPath $defaultDataDir)) {
+            if ((Split-Path -Leaf $defaultDataDir) -ieq "SpireAdvisor") {
+                Remove-Item -LiteralPath $defaultDataDir -Recurse -Force
+                Write-Ok "Purged default data directory: $defaultDataDir"
+            }
+        }
+
+        if ($target_models_dir -and (Test-Path -LiteralPath $target_models_dir)) {
+            $normTarget = $target_models_dir.TrimEnd('\', '/')
+            $normDefaultModels = if ($defaultModelsDir) { $defaultModelsDir.TrimEnd('\', '/') } else { "" }
+            if ($normTarget -ine $normDefaultModels) {
+                $removedCount = 0
+                foreach ($pt in @(Get-ChildItem -LiteralPath $target_models_dir -Filter "*.pt" -File -ErrorAction SilentlyContinue)) {
+                    Remove-Item -LiteralPath $pt.FullName -Force
+                    $removedCount++
+                }
+                $cfgFile = Join-Path $target_models_dir "SpireAdvisor.config.json"
+                if (Test-Path -LiteralPath $cfgFile) {
+                    Remove-Item -LiteralPath $cfgFile -Force
+                    $removedCount++
+                }
+                $remaining = @(Get-ChildItem -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue)
+                if ($remaining.Count -eq 0) {
+                    Remove-Item -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue
+                    $parentDir = Split-Path -Parent $target_models_dir
+                    if ($parentDir -and ((Split-Path -Leaf $parentDir) -ieq "SpireAdvisor") -and (Test-Path -LiteralPath $parentDir)) {
+                        $parentRemaining = @(Get-ChildItem -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue)
+                        if ($parentRemaining.Count -eq 0) {
+                            Remove-Item -LiteralPath $parentDir -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                }
+                Write-Ok "Purged $removedCount SpireAdvisor file(s) in custom directory: $target_models_dir"
+            }
         }
     } else {
-        Write-Host "    Kept models & config in $(Split-Path -Parent $target_models_dir) (pass -purgedata to remove)."
+        $keptPath = if ($defaultDataDir -and $target_models_dir -and ($target_models_dir.TrimEnd('\', '/') -ieq $defaultModelsDir.TrimEnd('\', '/'))) { $defaultDataDir } else { $target_models_dir }
+        Write-Host "    Kept models & config in $keptPath (pass -purgedata to remove)."
     }
     Write-Ok (T "uninstall_done")
 }
@@ -807,14 +970,21 @@ $advRelease = $null
 $advAsset = $null
 $targetModVersion = $null
 $expectedGameVer = "v0.114.0"
+$checksumManifest = $null
+
+if ((-not $localadvisorzip) -or ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath))) {
+    $checksumManifest = Get-VerifiedChecksumsManifest -explicit_mirror $mirror
+}
 
 if (-not $localadvisorzip) {
     Write-Step (T "checking_release")
-    $advRelease = Get-GitHubRelease -repo "YuuLuo/spire-advisor" -tag $advisortag -explicit_mirror $mirror
+    $advRelease = Get-GitHubRelease -repo "YuuLuo/spire-advisor" -tag $advisortag -manifest $checksumManifest
     $advAsset = $advRelease.assets | Where-Object { $_.name -match '^SpireAdvisor-v.*-STS2-.*\.zip$' } | Select-Object -First 1
     if (-not $advAsset) {
         throw "Could not find SpireAdvisor release zip asset in $($advRelease.tag_name)."
     }
+    [void](Assert-SafeAssetName -name $advAsset.name)
+    [void](Assert-TrustedDownloadUrl -url $advAsset.browser_download_url)
     if ($advAsset.name -match 'SpireAdvisor-v([^-]+)-STS2-(v\d+\.\d+\.\d+)') {
         $targetModVersion = $Matches[1]
         $expectedGameVer = $Matches[2]
@@ -854,7 +1024,7 @@ if ((-not $modelsdir) -and (-not $yes) -and (-not ($normalizedRoles -contains "n
 
 $netRelease = $null
 if ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath)) {
-    $netRelease = Get-GitHubRelease -repo "YuuLuo/spirenet" -tag $weightstag -explicit_mirror $mirror
+    $netRelease = Get-GitHubRelease -repo "YuuLuo/spirenet" -tag $weightstag -manifest $checksumManifest
 }
 
 $modOk = Test-ModUpToDate -game_root $resolvedGameDir -expected_mod_version $targetModVersion
@@ -920,9 +1090,10 @@ try {
         }
         $advisorZipPath = $localadvisorzip
         if (-not $advisorZipPath) {
-            $advSha = Find-Sha256InReleaseBody -body $advRelease.body -filename $advAsset.name
-            $advisorZipPath = Join-Path $cacheDir $advAsset.name
-            Write-Step "Downloading $($advAsset.name) ($($advRelease.tag_name))..."
+            $safeAdvName = Assert-SafeAssetName -name $advAsset.name
+            $advSha = if ($advAsset.sha256) { [string]$advAsset.sha256 } else { Find-Sha256InReleaseBody -body $advRelease.body -filename $safeAdvName }
+            $advisorZipPath = Join-Path $cacheDir $safeAdvName
+            Write-Step "Downloading $safeAdvName ($($advRelease.tag_name))..."
             Invoke-DownloadWithVerify -url $advAsset.browser_download_url -dest_path $advisorZipPath -expected_sha256 $advSha -explicit_mirror $mirror -force_download:$force
         }
         Write-Step "Installing SpireAdvisor mod..."
@@ -943,9 +1114,11 @@ try {
             $hasPtAssets = ($netRelease.assets | Where-Object { $_.name -match '\.pt$' } | Select-Object -First 1) -ne $null
             $packAsset = $netRelease.assets | Where-Object { $_.name -match '^STS2-.*\.zip$' } | Select-Object -First 1
             if ($packAsset -and ($mirror -or (-not $hasPtAssets))) {
-                $packSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $packAsset.name
-                $packZipPath = Join-Path $cacheDir $packAsset.name
-                Write-Step "Downloading all-role weights pack $($packAsset.name) ($($netRelease.tag_name))..."
+                $safePackName = Assert-SafeAssetName -name $packAsset.name
+                [void](Assert-TrustedDownloadUrl -url $packAsset.browser_download_url)
+                $packSha = if ($packAsset.sha256) { [string]$packAsset.sha256 } else { Find-Sha256InReleaseBody -body $netRelease.body -filename $safePackName }
+                $packZipPath = Join-Path $cacheDir $safePackName
+                Write-Step "Downloading all-role weights pack $safePackName ($($netRelease.tag_name))..."
                 Invoke-DownloadWithVerify -url $packAsset.browser_download_url -dest_path $packZipPath -expected_sha256 $packSha -explicit_mirror $mirror -force_download:$force
                 Install-WeightsFromLocal -local_path $packZipPath -target_models_dir $resolvedModelsDir -work_dir $workDir
             } else {
@@ -961,10 +1134,12 @@ try {
                     Write-Warn "No .pt asset found for role '$role' in $($netRelease.tag_name); skipping."
                     continue
                 }
-                $roleSha = Find-Sha256InReleaseBody -body $netRelease.body -filename $roleAsset.name
-                $destPt = Join-Path $resolvedModelsDir $roleAsset.name
-                $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/$($roleAsset.name)?download=true" })
-                Write-Step "Downloading $role weights ($($roleAsset.name))..."
+                $safeRoleName = Assert-SafeAssetName -name $roleAsset.name
+                [void](Assert-TrustedDownloadUrl -url $roleAsset.browser_download_url)
+                $roleSha = if ($roleAsset.sha256) { [string]$roleAsset.sha256 } else { Find-Sha256InReleaseBody -body $netRelease.body -filename $safeRoleName }
+                $destPt = Join-Path $resolvedModelsDir $safeRoleName
+                $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/$safeRoleName?download=true" })
+                Write-Step "Downloading $role weights ($safeRoleName)..."
                 Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -preferred_urls $hfUrls -force_download:$force
             }
         }

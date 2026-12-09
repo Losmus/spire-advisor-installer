@@ -1,0 +1,72 @@
+name: Update Signed Checksums Manifest
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  repository_dispatch:
+    types: [upstream-release]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-checksums:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check CHECKSUMS_SIGNING_KEY secret
+        id: check_key
+        env:
+          CHECKSUMS_SIGNING_KEY: ${{ secrets.CHECKSUMS_SIGNING_KEY }}
+        run: |
+          if [ -z "$CHECKSUMS_SIGNING_KEY" ]; then
+            echo "::warning::CHECKSUMS_SIGNING_KEY secret is not set. Run .github/scripts/keygen.py and add the private key to GitHub Actions Secrets."
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              exit 1
+            fi
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.check_key.outputs.has_key == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Update checksums.json
+        if: steps.check_key.outputs.has_key == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/update_checksums.py
+
+      - name: Sign checksums.json
+        if: steps.check_key.outputs.has_key == 'true'
+        env:
+          CHECKSUMS_SIGNING_KEY: ${{ secrets.CHECKSUMS_SIGNING_KEY }}
+        run: |
+          if [ ! -f checksums.json ]; then
+            echo "Error: checksums.json missing" >&2
+            exit 1
+          fi
+          tmp_key=$(mktemp)
+          trap 'rm -f -- "$tmp_key"' EXIT
+          printf '%s\n' "$CHECKSUMS_SIGNING_KEY" > "$tmp_key"
+          openssl dgst -sha256 -sign "$tmp_key" -out checksums.json.sig checksums.json
+          git status --porcelain
+
+      - name: Commit and push if changed
+        if: steps.check_key.outputs.has_key == 'true'
+        run: |
+          if [ -n "$(git status --porcelain checksums.json checksums.json.sig)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add checksums.json checksums.json.sig
+            git commit -m "chore: update signed checksums.json"
+            git push
+          else
+            echo "No changes to checksums.json."
+          fi

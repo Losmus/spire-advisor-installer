@@ -348,8 +348,32 @@ do_uninstall() {
         echo "[WARN] Not found: $TARGET_MOD"
     fi
     if [ "$PURGE_DATA" -eq 1 ]; then
-        rm -rf -- "$(dirname "$MODELS_DIR")"
-        echo "[OK] Purged $(dirname "$MODELS_DIR")"
+        DEFAULT_DATA_DIR=$(dirname -- "$DEFAULT_MODELS_DIR")
+        if [ -n "$DEFAULT_DATA_DIR" ] && [ -d "$DEFAULT_DATA_DIR" ] && [ "$(basename -- "$DEFAULT_DATA_DIR")" = "SpireAdvisor" ]; then
+            rm -rf -- "$DEFAULT_DATA_DIR"
+            echo "[OK] Purged $DEFAULT_DATA_DIR"
+        fi
+
+        norm_target="${MODELS_DIR%/}"
+        norm_default_models="${DEFAULT_MODELS_DIR%/}"
+        if [ -n "$norm_target" ] && [ "$norm_target" != "$norm_default_models" ] && [ -d "$norm_target" ]; then
+            removed_count=0
+            for f in "$norm_target"/*.pt; do
+                [ -f "$f" ] || continue
+                rm -f -- "$f"
+                removed_count=$((removed_count + 1))
+            done
+            if [ -f "$norm_target/SpireAdvisor.config.json" ]; then
+                rm -f -- "$norm_target/SpireAdvisor.config.json"
+                removed_count=$((removed_count + 1))
+            fi
+            rmdir -- "$norm_target" 2>/dev/null || true
+            parent_dir=$(dirname -- "$norm_target")
+            if [ "$(basename -- "$parent_dir")" = "SpireAdvisor" ]; then
+                rmdir -- "$parent_dir" 2>/dev/null || true
+            fi
+            echo "[OK] Purged $removed_count SpireAdvisor file(s) in custom directory: $norm_target"
+        fi
     fi
     msg uninstall_done
 }
@@ -367,24 +391,155 @@ trap cleanup EXIT
 
 BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.top/ https://ghproxy.net/"
 HF_WEIGHTS_MIRRORS="https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
+CHECKSUMS_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json"
+CHECKSUMS_SIG_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
+# Set to public PEM from .github/scripts/keygen.py once CHECKSUMS_SIGNING_KEY is configured.
+CHECKSUMS_PUBLIC_KEY_PEM="-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4mRydknI8rZo2p8KcRqb
+qtsINcBmwQn5NkgrBIzsAV5UbaSX0O8KWRDJch/EUoOsiJxqPLeOmGxqu0Q+7nrD
+chXxKZEl28FFyJsrc11dEMJUAD76v4kWfalL3yXWtdjPHOusY2LsIfTShCLSrDpd
+ZbOqyFAusEpFncfhBpuGPdun/+fCESX3w6Xw2lzFMWeMjmsfVJN4dtbeLgdeFa5X
+xBQ4C3eqdPiyYltHdgvQjHccLckCcTSiK1LbF8BXJXgV5aRWYD9P+70kgOKJCfrT
+XCHJd7K1t6pa/VZeG7amlrI6JIOaNhcJ42YDl4HZgMaDf3dL5tHPATEZrvwhwibK
+HQIDAQAB
+-----END PUBLIC KEY-----"
+
+validate_safe_asset_name() {
+    name="$1"
+    if [ -z "$name" ] || [ "$name" = "." ] || [ "$name" = ".." ]; then
+        echo "Error: unsafe asset filename rejected: '$name'" >&2
+        exit 1
+    fi
+    if ! printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+        echo "Error: unsafe asset filename rejected: '$name'" >&2
+        exit 1
+    fi
+}
+
+validate_trusted_download_url() {
+    url="$1"
+    if ! printf '%s' "$url" | grep -Eq '^https://github\.com/(YuuLuo|Losmus)/'; then
+        echo "Error: untrusted download URL rejected: '$url'" >&2
+        exit 1
+    fi
+}
+
+verify_checksums_sig() {
+    json_file="$1"
+    sig_file="$2"
+    pub_pem_file="$3"
+    [ -s "$json_file" ] && [ -s "$sig_file" ] && [ -s "$pub_pem_file" ] || return 1
+    openssl dgst -sha256 -verify "$pub_pem_file" -signature "$sig_file" "$json_file" >/dev/null 2>&1
+}
+
+fetch_verified_manifest() {
+    out_json="$1"
+    [ -n "$CHECKSUMS_PUBLIC_KEY_PEM" ] || return 1
+    command -v openssl >/dev/null 2>&1 || return 1
+
+    pub_pem="$WORK_DIR/checksums_pub.pem"
+    printf '%s\n' "$CHECKSUMS_PUBLIC_KEY_PEM" > "$pub_pem"
+    tmp_json="$WORK_DIR/manifest.json.tmp"
+    tmp_sig="$WORK_DIR/manifest.sig.tmp"
+    any_json=0
+
+    if [ -n "$MIRROR" ]; then
+        m_list="${MIRROR%/}/"
+    else
+        m_list="DIRECT $BUILTIN_MIRRORS"
+    fi
+
+    for m in $m_list; do
+        if [ "$m" = "DIRECT" ]; then
+            j_url="$CHECKSUMS_RAW_URL"
+            s_url="$CHECKSUMS_SIG_RAW_URL"
+        else
+            j_url="${m%/}/$CHECKSUMS_RAW_URL"
+            s_url="${m%/}/$CHECKSUMS_SIG_RAW_URL"
+        fi
+        rm -f -- "$tmp_json" "$tmp_sig"
+        if curl -fsSL --connect-timeout 8 --max-time 15 "$j_url" -o "$tmp_json" 2>/dev/null && [ -s "$tmp_json" ]; then
+            any_json=1
+            if curl -fsSL --connect-timeout 8 --max-time 15 "$s_url" -o "$tmp_sig" 2>/dev/null && [ -s "$tmp_sig" ]; then
+                if verify_checksums_sig "$tmp_json" "$tmp_sig" "$pub_pem"; then
+                    mv -f -- "$tmp_json" "$out_json"
+                    rm -f -- "$tmp_sig"
+                    return 0
+                fi
+                echo "[WARN] Checksums signature verification failed from $j_url; trying next source." >&2
+            fi
+        fi
+    done
+
+    rm -f -- "$tmp_json" "$tmp_sig"
+    if [ "$any_json" -eq 1 ]; then
+        echo "SECURITY ERROR: checksums.json was fetched but signature verification failed across all sources." >&2
+        exit 1
+    fi
+    return 1
+}
+
+manifest_extract_release_json() {
+    manifest_file="$1"
+    target_repo="$2"
+    target_tag="$3"
+    out_file="$4"
+    [ -s "$manifest_file" ] || return 1
+
+    resolved_tag="$target_tag"
+    if [ -z "$resolved_tag" ] || [ "$resolved_tag" = "latest" ]; then
+        resolved_tag=$(awk -v repo="$target_repo" '
+            function k(l, s) { s=l; sub(/^[^"]*"/, "", s); sub(/".*/, "", s); return s }
+            function v(l, s) { s=l; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); return s }
+            /^    "[^"]+": \{/ { cur_repo = k($0); next }
+            cur_repo == repo && /^      "latest": "/ { print v($0); exit }
+        ' "$manifest_file")
+    fi
+    [ -n "$resolved_tag" ] || return 1
+
+    rows=$(awk -v repo="$target_repo" -v tag="$resolved_tag" '
+        function k(l, s) { s=l; sub(/^[^"]*"/, "", s); sub(/".*/, "", s); return s }
+        function v(l, s) { s=l; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); return s }
+        /^    "[^"]+": \{/ { cur_repo = k($0); cur_tag = ""; cur_asset = ""; next }
+        cur_repo == repo && /^        "[^"]+": \{/ { cur_tag = k($0); cur_asset = ""; next }
+        cur_repo == repo && cur_tag == tag && /^            "[^"]+": \{/ {
+            cur_asset = k($0); sha = ""; url = ""; next
+        }
+        cur_repo == repo && cur_tag == tag && cur_asset != "" && /^              "sha256": "/ {
+            sha = tolower(v($0)); next
+        }
+        cur_repo == repo && cur_tag == tag && cur_asset != "" && /^              "url": "/ {
+            url = v($0); next
+        }
+        cur_repo == repo && cur_tag == tag && cur_asset != "" && /^            \}/ {
+            if (sha != "" && url != "") {
+                printf "%s\t%s\t%s\n", cur_asset, sha, url
+            }
+            cur_asset = ""
+        }
+    ' "$manifest_file")
+
+    [ -n "$rows" ] || return 1
+
+    : > "$out_file"
+    printf '{\n  "tag_name": "%s",\n  "assets": [\n' "$resolved_tag" >> "$out_file"
+    printf '%s\n' "$rows" | while IFS='	' read -r a_name a_sha a_url; do
+        validate_safe_asset_name "$a_name"
+        validate_trusted_download_url "$a_url"
+        printf '    {"name": "%s", "browser_download_url": "%s"},\n' "$a_name" "$a_url" >> "$out_file"
+        printf '    "%s  %s"\n' "$a_sha" "$a_name" >> "$out_file"
+    done
+    printf '  ]\n}\n' >> "$out_file"
+    return 0
+}
 
 fetch_json() {
     url="$1"
     out="$2"
-    if [ -n "$MIRROR" ]; then
-        curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "${MIRROR%/}/$url" -o "$out"
+    if curl -fsSL --connect-timeout 8 --max-time 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "$url" -o "$out" 2>/dev/null; then
         return
     fi
-    if curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "$url" -o "$out" 2>/dev/null; then
-        return
-    fi
-    for m in $BUILTIN_MIRRORS; do
-        echo "[WARN] Direct API failed; trying built-in mirror $m ..."
-        if curl -fsSL --connect-timeout 15 -H "User-Agent: spire-advisor-installer" -H "Accept: application/vnd.github+json" "${m%/}/$url" -o "$out" 2>/dev/null; then
-            return
-        fi
-    done
-    echo "Error: failed to fetch release metadata from $url" >&2
+    echo "Error: failed to fetch release metadata directly from $url" >&2
     exit 1
 }
 
@@ -401,7 +556,13 @@ download_with_verify() {
     dest="$2"
     expected_sha="$3"
     preferred_urls="${4:-}"
-    if [ "$FORCE" -eq 0 ] && [ -f "$dest" ] && [ -n "$expected_sha" ]; then
+    validate_trusted_download_url "$url"
+    if [ -z "$expected_sha" ] || ! printf '%s' "$expected_sha" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+        echo "Error: refusing to download $(basename "$dest"): missing or invalid expected SHA-256." >&2
+        exit 1
+    fi
+    expected_sha=$(printf '%s' "$expected_sha" | tr '[:upper:]' '[:lower:]')
+    if [ "$FORCE" -eq 0 ] && [ -f "$dest" ]; then
         actual=$(sha256_file "$dest")
         if [ "$actual" = "$expected_sha" ]; then
             echo "[OK] Cached file verified: $(basename "$dest")"
@@ -414,27 +575,21 @@ download_with_verify() {
 
     if [ -n "$MIRROR" ]; then
         try_single_download "${MIRROR%/}/$url" "$dest"
-        if [ -n "$expected_sha" ]; then
-            actual=$(sha256_file "$dest")
-            [ "$actual" = "$expected_sha" ] || { rm -f -- "$dest"; echo "Error: SHA-256 mismatch" >&2; exit 1; }
-            echo "[OK] SHA-256 verified: $actual"
-        fi
+        actual=$(sha256_file "$dest")
+        [ "$actual" = "$expected_sha" ] || { rm -f -- "$dest"; echo "Error: SHA-256 mismatch" >&2; exit 1; }
+        echo "[OK] SHA-256 verified: $actual"
         return
     fi
 
     for pu in $preferred_urls; do
         if try_single_download "$pu" "$dest"; then
-            if [ -n "$expected_sha" ]; then
-                actual=$(sha256_file "$dest")
-                if [ "$actual" = "$expected_sha" ]; then
-                    echo "[OK] SHA-256 verified: $actual"
-                    return
-                fi
-                echo "[WARN] SHA-256 mismatch from $pu; discarding."
-                rm -f -- "$dest"
-            else
+            actual=$(sha256_file "$dest")
+            if [ "$actual" = "$expected_sha" ]; then
+                echo "[OK] SHA-256 verified: $actual"
                 return
             fi
+            echo "[WARN] SHA-256 mismatch from $pu; discarding."
+            rm -f -- "$dest"
         fi
     done
 
@@ -446,17 +601,13 @@ download_with_verify() {
             final_url="${m%/}/$url"
         fi
         if try_single_download "$final_url" "$dest"; then
-            if [ -n "$expected_sha" ]; then
-                actual=$(sha256_file "$dest")
-                if [ "$actual" = "$expected_sha" ]; then
-                    echo "[OK] SHA-256 verified: $actual"
-                    return
-                fi
-                echo "[WARN] SHA-256 mismatch from $final_url; discarding."
-                rm -f -- "$dest"
-            else
+            actual=$(sha256_file "$dest")
+            if [ "$actual" = "$expected_sha" ]; then
+                echo "[OK] SHA-256 verified: $actual"
                 return
             fi
+            echo "[WARN] SHA-256 mismatch from $final_url; discarding."
+            rm -f -- "$dest"
         fi
     done
     echo "Error: failed to download $(basename "$dest") from direct and all built-in mirrors." >&2
@@ -534,20 +685,32 @@ ADV_URL=""
 ADV_NAME=""
 ADV_SHA=""
 
-if [ -z "$ADVISOR_ZIP" ]; then
-    if [ "$ADVISOR_TAG" = "latest" ]; then
-        API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/latest"
-    else
-        API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/tags/$ADVISOR_TAG"
+MANIFEST_JSON="$WORK_DIR/checksums.json"
+HAS_MANIFEST=0
+if [ -z "$ADVISOR_ZIP" ] || { [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; }; then
+    if fetch_verified_manifest "$MANIFEST_JSON"; then
+        HAS_MANIFEST=1
     fi
+fi
+
+if [ -z "$ADVISOR_ZIP" ]; then
     ADV_JSON="$WORK_DIR/adv.json"
-    fetch_json "$API_URL" "$ADV_JSON"
+    if [ "$HAS_MANIFEST" -eq 0 ] || ! manifest_extract_release_json "$MANIFEST_JSON" "YuuLuo/spire-advisor" "$ADVISOR_TAG" "$ADV_JSON"; then
+        if [ "$ADVISOR_TAG" = "latest" ]; then
+            API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/latest"
+        else
+            API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/tags/$ADVISOR_TAG"
+        fi
+        fetch_json "$API_URL" "$ADV_JSON"
+    fi
     ADV_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*SpireAdvisor-v[^"]*-STS2-[^"]*\.zip"' "$ADV_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
     if [ -z "$ADV_URL" ]; then
         echo "Error: could not find SpireAdvisor release zip." >&2
         exit 1
     fi
+    validate_trusted_download_url "$ADV_URL"
     ADV_NAME=$(basename "$ADV_URL")
+    validate_safe_asset_name "$ADV_NAME"
     TARGET_MOD_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     EXPECTED_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
     [ -n "$EXPECTED_VER" ] || EXPECTED_VER="v0.114.0"
@@ -586,12 +749,14 @@ fi
 
 NET_JSON="$WORK_DIR/net.json"
 if [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then
-    if [ "$WEIGHTS_TAG" = "latest" ]; then
-        NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/latest"
-    else
-        NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/tags/$WEIGHTS_TAG"
+    if [ "$HAS_MANIFEST" -eq 0 ] || ! manifest_extract_release_json "$MANIFEST_JSON" "YuuLuo/spirenet" "$WEIGHTS_TAG" "$NET_JSON"; then
+        if [ "$WEIGHTS_TAG" = "latest" ]; then
+            NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/latest"
+        else
+            NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/tags/$WEIGHTS_TAG"
+        fi
+        fetch_json "$NET_API" "$NET_JSON"
     fi
-    fetch_json "$NET_API" "$NET_JSON"
 fi
 
 MOD_OK=0
@@ -727,7 +892,9 @@ if [ "$ROLES" != "none" ]; then
                 HAS_PT=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.pt"' "$NET_JSON" | head -n1 || true)
                 PACK_URL=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
                 if [ -n "$PACK_URL" ] && { [ -n "$MIRROR" ] || [ -z "$HAS_PT" ]; }; then
+                    validate_trusted_download_url "$PACK_URL"
                     PACK_NAME=$(basename "$PACK_URL")
+                    validate_safe_asset_name "$PACK_NAME"
                     PACK_SHA=$(grep -E "$PACK_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
                     PACK_ZIP="$CACHE_DIR/$PACK_NAME"
                     download_with_verify "$PACK_URL" "$PACK_ZIP" "$PACK_SHA"
@@ -748,7 +915,9 @@ if [ "$ROLES" != "none" ]; then
                     PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
                     PT_URL=$(grep -Eo "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
                     if [ -n "$PT_URL" ]; then
+                        validate_trusted_download_url "$PT_URL"
                         PT_NAME=$(basename "$PT_URL")
+                        validate_safe_asset_name "$PT_NAME"
                         PT_SHA=$(grep -E "$PT_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
                         HF_URLS=""
                         for hf_base in $HF_WEIGHTS_MIRRORS; do

@@ -195,6 +195,62 @@ try {
     }
     Assert-True (-not (Test-Path $dstModels)) "Models uninstalled and empty dst dir removed"
 
+    # Test 10: Security hardening (signature verify, URL/name whitelists, mandatory SHA-256)
+    Write-Host "[Test 10] Security hardening & signed manifest verification..."
+    $secFnNames = @('Assert-SafeAssetName', 'Assert-TrustedDownloadUrl', 'Test-ChecksumsSignature', 'Convert-ManifestToRelease', 'Invoke-DownloadWithVerify')
+    $secAsts = @{}
+    foreach ($fn in $secFnNames) {
+        $node = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $false)
+        Assert-True ($null -ne $node) "Found $fn AST"
+        $secAsts[$fn] = $node.Extent.Text
+    }
+    $secTmp = Join-Path $tmpRoot "sec_test"
+    New-Item -ItemType Directory -Force -Path $secTmp | Out-Null
+    & {
+        $ErrorActionPreference = "Stop"
+        $ALLOWED_ASSET_NAME_REGEX = '^[A-Za-z0-9._-]+$'
+        $ALLOWED_DOWNLOAD_URL_REGEX = '^https://github\.com/(YuuLuo|Losmus)/'
+        foreach ($txt in $secAsts.Values) { Invoke-Expression $txt }
+
+        # Asset name validation
+        Assert-True ((Assert-SafeAssetName -name "SpireAdvisor-v1.7.4-STS2-v0.114.0.zip") -eq "SpireAdvisor-v1.7.4-STS2-v0.114.0.zip") "Safe asset name allowed"
+        $badNameThrew = $false
+        try { [void](Assert-SafeAssetName -name "..\evil.zip") } catch { $badNameThrew = $true }
+        Assert-True $badNameThrew "Path traversal asset name rejected"
+
+        # URL validation
+        Assert-True ((Assert-TrustedDownloadUrl -url "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/a.zip") -ne "") "Trusted URL allowed"
+        $badUrlThrew = $false
+        try { [void](Assert-TrustedDownloadUrl -url "https://evil.com/YuuLuo/a.zip") } catch { $badUrlThrew = $true }
+        Assert-True $badUrlThrew "Untrusted URL rejected"
+
+        # Missing SHA-256 rejected
+        $missingShaThrew = $false
+        try {
+            Invoke-DownloadWithVerify -url "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/a.zip" -dest_path (Join-Path $secTmp "a.zip") -expected_sha256 "" -explicit_mirror ""
+        } catch { $missingShaThrew = $true }
+        Assert-True $missingShaThrew "Missing SHA-256 must throw"
+
+        # RSA signature verification
+        $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider 2048
+        $pubXml = $rsa.ToXmlString($false)
+        $jsonPath = Join-Path $secTmp "checksums.json"
+        $sigPath = Join-Path $secTmp "checksums.json.sig"
+        $manifestJson = '{"schema_version":1,"repos":{"YuuLuo/spire-advisor":{"latest":"v1.7.4","releases":{"v1.7.4":{"assets":{"SpireAdvisor-v1.7.4-STS2-v0.114.0.zip":{"sha256":"' + ("a" * 64) + '","url":"https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/SpireAdvisor-v1.7.4-STS2-v0.114.0.zip"}}}}}}}'
+        [System.IO.File]::WriteAllText($jsonPath, $manifestJson, [System.Text.Encoding]::UTF8)
+        $oid = [System.Security.Cryptography.CryptoConfig]::MapNameToOID("SHA256")
+        $sigBytes = $rsa.SignData([System.IO.File]::ReadAllBytes($jsonPath), $oid)
+        [System.IO.File]::WriteAllBytes($sigPath, $sigBytes)
+        Assert-True (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $pubXml) "Valid signature verified"
+
+        $parsedManifest = $manifestJson | ConvertFrom-Json
+        $rel = Convert-ManifestToRelease -manifest $parsedManifest -repo "YuuLuo/spire-advisor" -tag "latest"
+        Assert-True ($rel.tag_name -eq "v1.7.4" -and $rel.assets[0].sha256 -eq ("a" * 64)) "Manifest release conversion succeeded"
+
+        [System.IO.File]::WriteAllText($jsonPath, $manifestJson.Replace("v1.7.4", "v9.9.9"), [System.Text.Encoding]::UTF8)
+        Assert-True (-not (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $pubXml)) "Tampered checksums.json rejected"
+    }
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

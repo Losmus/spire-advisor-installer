@@ -126,4 +126,61 @@ printf '4\n' | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$NEW_MODELS_
 assert_not_exists "$NEW_MODELS_DIR"
 assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
 
+echo "[Test 8] Security hardening & manifest awk parser..."
+# Extract helper functions from install.sh for unit testing
+SEC_HELPERS="$TMP_ROOT/sec_helpers.sh"
+sed -n '/^validate_safe_asset_name()/,/^fetch_json()/p' "$INSTALLER" | sed '$d' > "$SEC_HELPERS"
+# shellcheck source=/dev/null
+. "$SEC_HELPERS"
+
+validate_safe_asset_name "SpireAdvisor-v1.7.4-STS2-v0.114.0.zip"
+if (validate_safe_asset_name "../evil.zip") 2>/dev/null; then
+    echo "ASSERTION FAILED: path traversal name must fail" >&2
+    exit 1
+fi
+validate_trusted_download_url "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/a.zip"
+if (validate_trusted_download_url "https://evil.com/YuuLuo/a.zip") 2>/dev/null; then
+    echo "ASSERTION FAILED: untrusted URL must fail" >&2
+    exit 1
+fi
+
+SYN_MANIFEST="$TMP_ROOT/checksums.json"
+SYN_OUT="$TMP_ROOT/extracted.json"
+cat > "$SYN_MANIFEST" <<'EOF'
+{
+  "generated_at": "2026-12-09T15:00:00Z",
+  "repos": {
+    "YuuLuo/spire-advisor": {
+      "latest": "v1.7.4",
+      "releases": {
+        "v1.7.4": {
+          "assets": {
+            "SpireAdvisor-v1.7.4-STS2-v0.114.0.zip": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/SpireAdvisor-v1.7.4-STS2-v0.114.0.zip"
+            }
+          }
+        }
+      }
+    }
+  },
+  "schema_version": 1
+}
+EOF
+manifest_extract_release_json "$SYN_MANIFEST" "YuuLuo/spire-advisor" "latest" "$SYN_OUT"
+grep -q '"tag_name": "v1.7.4"' "$SYN_OUT"
+grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  SpireAdvisor-v1.7.4-STS2-v0.114.0.zip' "$SYN_OUT"
+
+if command -v openssl >/dev/null 2>&1; then
+    openssl genrsa -out "$TMP_ROOT/priv.pem" 2048 >/dev/null 2>&1
+    openssl rsa -in "$TMP_ROOT/priv.pem" -pubout -out "$TMP_ROOT/pub.pem" >/dev/null 2>&1
+    openssl dgst -sha256 -sign "$TMP_ROOT/priv.pem" -out "$TMP_ROOT/checksums.json.sig" "$SYN_MANIFEST"
+    verify_checksums_sig "$SYN_MANIFEST" "$TMP_ROOT/checksums.json.sig" "$TMP_ROOT/pub.pem"
+    printf 'tamper' >> "$SYN_MANIFEST"
+    if verify_checksums_sig "$SYN_MANIFEST" "$TMP_ROOT/checksums.json.sig" "$TMP_ROOT/pub.pem"; then
+        echo "ASSERTION FAILED: tampered checksums.json must fail verification" >&2
+        exit 1
+    fi
+fi
+
 echo "ALL SH SMOKE TESTS PASSED!"
