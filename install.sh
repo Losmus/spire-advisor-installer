@@ -6,6 +6,7 @@ set -eu
 
 GAME_DIR=""
 MODELS_DIR=""
+MODELS_DIR_EXPLICIT=0
 ROLES="all"
 ADVISOR_TAG="latest"
 WEIGHTS_TAG="latest"
@@ -45,7 +46,7 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         --game-dir) GAME_DIR="$2"; shift 2 ;;
-        --models-dir) MODELS_DIR="$2"; shift 2 ;;
+        --models-dir) MODELS_DIR="$2"; MODELS_DIR_EXPLICIT=1; shift 2 ;;
         --roles) ROLES="$2"; shift 2 ;;
         --advisor-tag) ADVISOR_TAG="$2"; shift 2 ;;
         --weights-tag) WEIGHTS_TAG="$2"; shift 2 ;;
@@ -92,8 +93,10 @@ msg() {
             already_installed) printf '检测到 SpireAdvisor (%s) 及模型权重均已安装且是最新版：\n' "${2:-}" ;;
             menu_1) printf '  [1] 保持现状并退出（推荐，直接按回车即可）\n' ;;
             menu_2) printf '  [2] 强制重新安装 / 修复（如遇异常或闪退可选此项）\n' ;;
-            menu_3) printf '  [3] 卸载 SpireAdvisor\n' ;;
-            menu_prompt) printf '请输入选项 [1-3，默认 1]: ' ;;
+            menu_3) printf '  [3] 移动模型目录（迁移到用户目录 / 游戏目录 / 自定义目录）\n' ;;
+            menu_4) printf '  [4] 仅卸载模型（保留游戏 Mod）\n' ;;
+            menu_5) printf '  [5] 卸载 SpireAdvisor\n' ;;
+            menu_prompt) printf '请输入选项 [1-5，默认 1]: ' ;;
             menu_keep) printf '[OK] 已保持现状，未做改动。\n' ;;
             menu_invalid) printf '[WARN] 无效选项，已退出。\n' ;;
             mod_up_to_date) printf '[OK] Mod 已是最新版本 (%s) 且文件完整。\n' "${2:-}" ;;
@@ -101,14 +104,34 @@ msg() {
             skip_weights) printf '[OK] 跳过权重下载（本地 .pt 均已通过校验）。\n' ;;
             repairing_mod) printf '[WARN] 检测到本地 Mod 文件不完整或版本过旧，将自动修复/升级...\n' ;;
             uninstall_done) printf '[OK] SpireAdvisor 已卸载。\n' ;;
+            no_write_perm) printf '[ERROR] 目录无写入权限: %s\n' "${2:-}" >&2 ;;
+            hint_gamedir_perm) printf '提示：请检查游戏目录权限，或确认游戏未被只读锁定。\n' >&2 ;;
+            hint_modelsdir_perm) printf '提示：请检查目录权限，或通过 --models-dir 指定其他可写目录。\n' >&2 ;;
+            models_dir_title) printf '\n请选择模型权重 (.pt) 安装目录：\n' ;;
+            models_dir_1) printf '  [1] 默认用户目录（推荐，直接按回车即可）: %s\n' "${2:-}" ;;
+            models_dir_2) printf '  [2] 游戏 Mod 目录内: %s\n' "${2:-}" ;;
+            models_dir_3) printf '  [3] 自定义目录（手动输入或拖入文件夹）\n' ;;
+            models_dir_prompt) printf '请输入选项 [1-3，默认 1]: ' ;;
+            models_dir_input) printf '请输入或拖入模型安装目录路径: ' ;;
+            models_dir_empty) printf '[ERROR] 未输入有效的模型目录路径。\n' >&2 ;;
+            models_dir_invalid) printf '[ERROR] 无效的模型目录选项: %s\n' "${2:-}" >&2 ;;
+            move_target_title) printf '\n请选择模型移动的目标目录：\n' ;;
+            move_same_dir) printf '[WARN] 目标目录与当前目录相同，无需移动。\n' ;;
+            move_no_models) printf '[WARN] 在目录中未找到 .pt 模型文件: %s\n' "${2:-}" ;;
+            move_done) printf '[OK] 已移动 %s 个模型文件: %s -> %s\n' "${2:-}" "${3:-}" "${4:-}" ;;
+            found_existing_models) printf '检测到 %s 已有 %s 个模型文件，是否直接移动到 %s（跳过重新下载）？[Y/n]: ' "${2:-}" "${3:-}" "${4:-}" ;;
+            models_not_found) printf '[WARN] 未在 %s 找到可卸载的模型文件。\n' "${2:-}" ;;
+            uninstall_models_done) printf '[OK] 已卸载 %s 个模型文件（目录: %s），游戏 Mod 已保留。\n' "${2:-}" "${3:-}" ;;
         esac
     else
         case "$key" in
             already_installed) printf 'SpireAdvisor (%s) and model weights are already installed and up to date:\n' "${2:-}" ;;
             menu_1) printf '  [1] Keep current installation and exit (recommended, press Enter)\n' ;;
             menu_2) printf '  [2] Force reinstall / repair (choose this if experiencing issues)\n' ;;
-            menu_3) printf '  [3] Uninstall SpireAdvisor\n' ;;
-            menu_prompt) printf 'Choose an option [1-3, default 1]: ' ;;
+            menu_3) printf '  [3] Move models directory (to user dir / game dir / custom dir)\n' ;;
+            menu_4) printf '  [4] Uninstall models only (keep game mod)\n' ;;
+            menu_5) printf '  [5] Uninstall SpireAdvisor\n' ;;
+            menu_prompt) printf 'Choose an option [1-5, default 1]: ' ;;
             menu_keep) printf '[OK] Kept existing installation without changes.\n' ;;
             menu_invalid) printf '[WARN] Invalid choice, exiting.\n' ;;
             mod_up_to_date) printf '[OK] Mod is already up to date (%s) and intact.\n' "${2:-}" ;;
@@ -116,17 +139,160 @@ msg() {
             skip_weights) printf '[OK] Skipped weights download (all local .pt files verified).\n' ;;
             repairing_mod) printf '[WARN] Detected incomplete or outdated local mod files; repairing/upgrading...\n' ;;
             uninstall_done) printf '[OK] SpireAdvisor uninstalled.\n' ;;
+            no_write_perm) printf '[ERROR] No write permission for directory: %s\n' "${2:-}" >&2 ;;
+            hint_gamedir_perm) printf 'Hint: Check game folder permissions or ensure it is not read-only.\n' >&2 ;;
+            hint_modelsdir_perm) printf 'Hint: Check folder permissions or pass --models-dir to specify another writable path.\n' >&2 ;;
+            models_dir_title) printf '\nChoose installation directory for model weights (.pt):\n' ;;
+            models_dir_1) printf '  [1] Default user directory (recommended, press Enter): %s\n' "${2:-}" ;;
+            models_dir_2) printf '  [2] Inside game mod folder: %s\n' "${2:-}" ;;
+            models_dir_3) printf '  [3] Custom directory (type or drag-and-drop folder)\n' ;;
+            models_dir_prompt) printf 'Choose an option [1-3, default 1]: ' ;;
+            models_dir_input) printf 'Enter or drag-and-drop models directory path: ' ;;
+            models_dir_empty) printf '[ERROR] No valid models directory path entered.\n' >&2 ;;
+            models_dir_invalid) printf '[ERROR] Invalid models directory option: %s\n' "${2:-}" >&2 ;;
+            move_target_title) printf '\nChoose target directory to move model weights (.pt) to:\n' ;;
+            move_same_dir) printf '[WARN] Target directory is the same as the current directory; nothing to move.\n' ;;
+            move_no_models) printf '[WARN] No .pt model files found in: %s\n' "${2:-}" ;;
+            move_done) printf '[OK] Moved %s model file(s): %s -> %s\n' "${2:-}" "${3:-}" "${4:-}" ;;
+            found_existing_models) printf 'Found %s existing model file(s) in %s. Move them to %s (skip re-download)? [Y/n]: ' "${2:-}" "${3:-}" "${4:-}" ;;
+            models_not_found) printf '[WARN] No model files found to uninstall in: %s\n' "${2:-}" ;;
+            uninstall_models_done) printf '[OK] Uninstalled %s model file(s) from %s (game mod kept).\n' "${2:-}" "${3:-}" ;;
         esac
     fi
 }
 
-if [ -z "$MODELS_DIR" ]; then
-    if [ "$OS_NAME" = "Darwin" ]; then
-        MODELS_DIR="$HOME/Library/Application Support/SpireAdvisor/models"
-    else
-        MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/SpireAdvisor/models"
-    fi
+if [ "$OS_NAME" = "Darwin" ]; then
+    DEFAULT_MODELS_DIR="$HOME/Library/Application Support/SpireAdvisor/models"
+else
+    DEFAULT_MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/SpireAdvisor/models"
 fi
+if [ -z "$MODELS_DIR" ]; then
+    MODELS_DIR="$DEFAULT_MODELS_DIR"
+fi
+
+assert_dir_writable() {
+    target_path="$1"
+    hint_key="$2"
+    probe="$target_path"
+    while [ -n "$probe" ] && [ ! -e "$probe" ]; do
+        parent=$(dirname -- "$probe")
+        [ "$parent" != "$probe" ] || break
+        probe="$parent"
+    done
+    if [ -z "$probe" ] || [ ! -d "$probe" ] || [ ! -w "$probe" ]; then
+        msg no_write_perm "$target_path"
+        msg "$hint_key"
+        exit 1
+    fi
+    probe_file="$probe/.sa_write_test_$$"
+    if ! : > "$probe_file" 2>/dev/null; then
+        msg no_write_perm "$target_path"
+        msg "$hint_key"
+        exit 1
+    fi
+    rm -f -- "$probe_file"
+}
+
+normalize_user_path() {
+    raw="$1"
+    trimmed=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/\\ / /g' -e 's:/*$::')
+    case "$trimmed" in
+        "~/"*) trimmed="$HOME/${trimmed#~/}" ;;
+    esac
+    printf '%s' "$trimmed"
+}
+
+select_models_dir_interactive() {
+    default_dir="$1"
+    mod_local_dir="$2"
+    title_key="${3:-models_dir_title}"
+    msg "$title_key"
+    msg models_dir_1 "$default_dir"
+    msg models_dir_2 "$mod_local_dir"
+    msg models_dir_3
+    msg models_dir_prompt
+    read -r CHOICE || CHOICE="1"
+    CHOICE=$(printf '%s' "$CHOICE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    if [ -z "$CHOICE" ] || [ "$CHOICE" = "1" ]; then
+        SELECTED_MODELS_DIR="$default_dir"
+        return
+    fi
+    if [ "$CHOICE" = "2" ]; then
+        SELECTED_MODELS_DIR="$mod_local_dir"
+        return
+    fi
+    if [ "$CHOICE" = "3" ]; then
+        msg models_dir_input
+        read -r CUSTOM_RAW || CUSTOM_RAW=""
+        CUSTOM_PATH=$(normalize_user_path "$CUSTOM_RAW")
+        if [ -z "$CUSTOM_PATH" ]; then
+            msg models_dir_empty
+            exit 1
+        fi
+        SELECTED_MODELS_DIR="$CUSTOM_PATH"
+        return
+    fi
+    DIRECT_PATH=$(normalize_user_path "$CHOICE")
+    case "$DIRECT_PATH" in
+        /*) SELECTED_MODELS_DIR="$DIRECT_PATH"; return ;;
+    esac
+    msg models_dir_invalid "$CHOICE"
+    exit 1
+}
+
+count_pt_files() {
+    dir_p="$1"
+    [ -d "$dir_p" ] || { printf '0'; return; }
+    find "$dir_p" -maxdepth 1 -type f -name "*.pt" 2>/dev/null | wc -l | tr -d ' '
+}
+
+move_models_dir() {
+    src_dir="${1%/}"
+    dst_dir="${2%/}"
+    if [ "$src_dir" = "$dst_dir" ]; then
+        msg move_same_dir
+        return
+    fi
+    pt_count=$(count_pt_files "$src_dir")
+    if [ "$pt_count" -eq 0 ]; then
+        msg move_no_models "$src_dir"
+        return
+    fi
+    assert_dir_writable "$dst_dir" hint_modelsdir_perm
+    mkdir -p -- "$dst_dir"
+    moved=0
+    for f in "$src_dir"/*.pt; do
+        [ -f "$f" ] || continue
+        fname=$(basename -- "$f")
+        dest_f="$dst_dir/$fname"
+        cp -f -- "$f" "$dest_f"
+        src_sz=$(wc -c < "$f" | tr -d ' ')
+        dst_sz=$(wc -c < "$dest_f" | tr -d ' ')
+        if [ "$src_sz" != "$dst_sz" ]; then
+            echo "Error: size mismatch after copying $fname to $dst_dir" >&2
+            exit 1
+        fi
+        rm -f -- "$f"
+        moved=$((moved + 1))
+    done
+    rmdir -- "$src_dir" 2>/dev/null || true
+    msg move_done "$moved" "$src_dir" "$dst_dir"
+}
+
+uninstall_models_only() {
+    target_dir="${1%/}"
+    pt_count=$(count_pt_files "$target_dir")
+    if [ "$pt_count" -eq 0 ]; then
+        msg models_not_found "$target_dir"
+        return
+    fi
+    for f in "$target_dir"/*.pt; do
+        [ -f "$f" ] || continue
+        rm -f -- "$f"
+    done
+    rmdir -- "$target_dir" 2>/dev/null || true
+    msg uninstall_models_done "$pt_count" "$target_dir"
+}
 
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -395,6 +561,29 @@ fi
 
 check_game_version "$EXPECTED_VER"
 
+if [ "$MODELS_DIR_EXPLICIT" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$ROLES" != "none" ]; then
+    MOD_LOCAL_MODELS="$MODS_DIR/SpireAdvisor/models"
+    select_models_dir_interactive "$DEFAULT_MODELS_DIR" "$MOD_LOCAL_MODELS" models_dir_title
+    MODELS_DIR="$SELECTED_MODELS_DIR"
+    DEST_PTS=$(count_pt_files "$MODELS_DIR")
+    if [ "$DEST_PTS" -eq 0 ]; then
+        for kd in "$DEFAULT_MODELS_DIR" "$MOD_LOCAL_MODELS"; do
+            if [ "${kd%/}" != "${MODELS_DIR%/}" ]; then
+                EXISTING_PTS=$(count_pt_files "$kd")
+                if [ "$EXISTING_PTS" -gt 0 ]; then
+                    msg found_existing_models "$kd" "$EXISTING_PTS" "$MODELS_DIR"
+                    read -r ANS || ANS="y"
+                    ANS=$(printf '%s' "$ANS" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+                    if [ -z "$ANS" ] || [ "$ANS" = "y" ] || [ "$ANS" = "yes" ]; then
+                        move_models_dir "$kd" "$MODELS_DIR"
+                    fi
+                    break
+                fi
+            fi
+        done
+    fi
+fi
+
 NET_JSON="$WORK_DIR/net.json"
 if [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then
     if [ "$WEIGHTS_TAG" = "latest" ]; then
@@ -425,15 +614,34 @@ if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
     msg menu_1
     msg menu_2
     msg menu_3
+    msg menu_4
+    msg menu_5
     msg menu_prompt
     read -r CHOICE || CHOICE="1"
     [ -n "$CHOICE" ] || CHOICE="1"
     case "$CHOICE" in
         1) msg menu_keep; exit 0 ;;
         2) FORCE=1 ;;
-        3) do_uninstall; exit 0 ;;
+        3)
+            select_models_dir_interactive "$DEFAULT_MODELS_DIR" "$MODS_DIR/SpireAdvisor/models" move_target_title
+            move_models_dir "$MODELS_DIR" "$SELECTED_MODELS_DIR"
+            exit 0
+            ;;
+        4) uninstall_models_only "$MODELS_DIR"; exit 0 ;;
+        5) do_uninstall; exit 0 ;;
         *) msg menu_invalid; exit 0 ;;
     esac
+fi
+
+if [ "$FORCE" -eq 1 ] || [ "$MOD_OK" -eq 0 ]; then
+    if [ -d "$MODS_DIR/SpireAdvisor" ]; then
+        assert_dir_writable "$MODS_DIR/SpireAdvisor" hint_gamedir_perm
+    else
+        assert_dir_writable "$MODS_DIR" hint_gamedir_perm
+    fi
+fi
+if [ "$ROLES" != "none" ] && { [ "$FORCE" -eq 1 ] || [ "$WEIGHTS_OK" -eq 0 ]; }; then
+    assert_dir_writable "$MODELS_DIR" hint_modelsdir_perm
 fi
 
 extract_zip() {

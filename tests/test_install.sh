@@ -102,4 +102,28 @@ assert_exists "$OTHER_MOD/keep.txt"
 sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --purge-data --yes
 assert_not_exists "$APP_DATA"
 
+echo "[Test 6] Pre-flight writability check..."
+printf '{"version":"v0.114.0","commit":"a7b9a9c0"}' > "$GAME_DIR/release_info.json"
+BLOCKER_FILE="$TMP_ROOT/not_a_dir.txt"
+printf 'blocker' > "$BLOCKER_FILE"
+if sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$BLOCKER_FILE/models" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes 2>/dev/null; then
+    echo "ASSERTION FAILED: non-writable models-dir must fail" >&2
+    exit 1
+fi
+
+echo "[Test 7] Interactive move models & uninstall models only..."
+# First install fresh into MODELS_DIR
+sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes
+# Interactive run with --models-dir specified: choose 3 (move), then 3 (custom), then NEW_MODELS_DIR
+NEW_MODELS_DIR="$TMP_ROOT/MovedModels/models"
+printf '3\n3\n%s\n' "$NEW_MODELS_DIR" | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en
+assert_not_exists "$MODELS_DIR"
+assert_exists "$NEW_MODELS_DIR/IRONCLAD-test.pt"
+assert_exists "$NEW_MODELS_DIR/SILENT-test.pt"
+
+# Interactive run pointing to NEW_MODELS_DIR: choose 4 (uninstall models only)
+printf '4\n' | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$NEW_MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en
+assert_not_exists "$NEW_MODELS_DIR"
+assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
+
 echo "ALL SH SMOKE TESTS PASSED!"
