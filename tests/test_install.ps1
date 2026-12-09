@@ -251,6 +251,20 @@ try {
         Assert-True (-not (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $pubXml)) "Tampered checksums.json rejected"
     }
 
+    # Verify auto-elevation removed and Resolve-SafeCacheDir returns valid directory
+    $elevAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-ElevatedRelaunch' }, $false)
+    Assert-True ($null -eq $elevAst) "Invoke-ElevatedRelaunch must be removed"
+    $reparseAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-IsReparsePoint' }, $false)
+    $cacheAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-SafeCacheDir' }, $false)
+    Assert-True ($null -ne $reparseAst -and $null -ne $cacheAst) "Found Resolve-SafeCacheDir AST"
+    $safeCache = & {
+        $ErrorActionPreference = "Stop"
+        Invoke-Expression $reparseAst.Extent.Text
+        Invoke-Expression $cacheAst.Extent.Text
+        Resolve-SafeCacheDir -fallback_work_dir $secTmp
+    }
+    Assert-True (Test-Path -LiteralPath $safeCache) "Resolve-SafeCacheDir created valid cache directory"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

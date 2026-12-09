@@ -37,9 +37,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$SCRIPT_SELF_PATH = $PSCommandPath
-$SCRIPT_SELF_TEXT = if ($MyInvocation.MyCommand) { $MyInvocation.MyCommand.Definition } else { "" }
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $BUILTIN_MIRRORS = @(
     "https://gh-proxy.com/",
@@ -113,10 +111,6 @@ $MSG = @{
         found_existing_models = "\u68c0\u6d4b\u5230 {0} \u5df2\u6709 {1} \u4e2a\u6a21\u578b\u6587\u4ef6\uff0c\u662f\u5426\u76f4\u63a5\u79fb\u52a8\u5230 {2}\uff08\u8df3\u8fc7\u91cd\u65b0\u4e0b\u8f7d\uff09\uff1f[Y/n]"
         models_not_found      = "\u672a\u5728 {0} \u627e\u5230\u53ef\u5378\u8f7d\u7684\u6a21\u578b\u6587\u4ef6\u3002"
         uninstall_models_done = "\u5df2\u5378\u8f7d {0} \u4e2a\u6a21\u578b\u6587\u4ef6\uff08\u76ee\u5f55: {1}\uff09\uff0c\u6e38\u620f Mod \u5df2\u4fdd\u7559\u3002"
-        ask_elevate           = "\u662f\u5426\u5c1d\u8bd5\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u91cd\u65b0\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\uff1f[Y/n]"
-        elevate_running       = "\u6b63\u5728\u8bf7\u6c42\u7ba1\u7406\u5458\u6743\u9650\u5e76\u5728\u65b0\u7a97\u53e3\u4e2d\u7ee7\u7eed\u5b89\u88c5..."
-        elevate_done          = "\u7ba1\u7406\u5458\u5b89\u88c5\u7a97\u53e3\u5df2\u7ed3\u675f\u3002"
-        elevate_cancel        = "\u5df2\u53d6\u6d88\u7ba1\u7406\u5458\u6743\u9650\u7533\u8bf7\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -159,10 +153,6 @@ $MSG = @{
         found_existing_models = "Found {1} existing model file(s) in {0}. Move them to {2} (skip re-download)? [Y/n]"
         models_not_found      = "No model files found to uninstall in: {0}"
         uninstall_models_done = "Uninstalled {0} model file(s) from {1} (game mod kept)."
-        ask_elevate           = "Try re-running the installer as Administrator (UAC)? [Y/n]"
-        elevate_running       = "Requesting Administrator privileges in a new window..."
-        elevate_done          = "Elevated installer window finished."
-        elevate_cancel        = "Administrator elevation canceled."
     }
 }
 
@@ -775,150 +765,55 @@ function Install-WeightsFromLocal {
     }
 }
 
-function Test-IsAdministrator {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-function Format-Win32Arg {
-    param([string]$Value)
-    if ([string]::IsNullOrEmpty($Value)) { return '""' }
-    if ($Value -notmatch '[\s"]') { return $Value }
-    $escaped = ($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
-    return '"' + $escaped + '"'
-}
-
-function Invoke-ElevatedRelaunch {
-    param(
-        [string]$resolved_game_dir,
-        [string]$resolved_models_dir
-    )
-    $tempScript = $null
-    $scriptFile = $SCRIPT_SELF_PATH
-    $isTempScript = $false
-    if (-not $scriptFile -or (-not (Test-Path -LiteralPath $scriptFile))) {
-        if (-not $SCRIPT_SELF_TEXT) { return $false }
-        $tempScript = Join-Path $env:TEMP ("SpireAdvisorInstaller_elevated_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        $scriptBytes = $utf8NoBom.GetBytes($SCRIPT_SELF_TEXT)
-        [System.IO.File]::WriteAllBytes($tempScript, $scriptBytes)
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        try {
-            $expectedHash = ([System.BitConverter]::ToString($sha.ComputeHash($scriptBytes)) -replace '-', '').ToLowerInvariant()
-        } finally {
-            $sha.Dispose()
-        }
-        $scriptFile = $tempScript
-        $isTempScript = $true
-    }
-
-    $argList = New-Object System.Collections.Generic.List[string]
-    $argList.Add("-NoExit")
-    $argList.Add("-ExecutionPolicy")
-    $argList.Add("Bypass")
-
-    if ($isTempScript) {
-        $fwdParams = @{}
-        if ($resolved_game_dir) { $fwdParams["gamedir"] = $resolved_game_dir }
-        if ($resolved_models_dir) { $fwdParams["modelsdir"] = $resolved_models_dir }
-        if ($roles -and $roles.Count -gt 0) { $fwdParams["roles"] = @($roles) }
-        if ($advisortag -and $advisortag -ne "latest") { $fwdParams["advisortag"] = $advisortag }
-        if ($weightstag -and $weightstag -ne "latest") { $fwdParams["weightstag"] = $weightstag }
-        if ($mirror) { $fwdParams["mirror"] = $mirror }
-        if ($localadvisorzip) { $fwdParams["localadvisorzip"] = $localadvisorzip }
-        if ($localweightspath) { $fwdParams["localweightspath"] = $localweightspath }
-        if ($lang) { $fwdParams["lang"] = $lang }
-        if ($force) { $fwdParams["force"] = $true }
-        if ($skipversioncheck) { $fwdParams["skipversioncheck"] = $true }
-        if ($uninstall) { $fwdParams["uninstall"] = $true }
-        if ($purgedata) { $fwdParams["purgedata"] = $true }
-        if ($yes) { $fwdParams["yes"] = $true }
-
-        $paramsJsonB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($fwdParams | ConvertTo-Json -Compress)))
-        $pathB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($tempScript))
-        $bootstrap = @"
-`$ErrorActionPreference = 'Stop'
-`$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$pathB64'))
-`$j = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$paramsJsonB64'))
-`$b = [System.IO.File]::ReadAllBytes(`$p)
-`$s = [System.Security.Cryptography.SHA256]::Create()
-try { `$h = ([BitConverter]::ToString(`$s.ComputeHash(`$b)) -replace '-', '').ToLowerInvariant() } finally { `$s.Dispose() }
-if (`$h -ne '$expectedHash') { throw 'SECURITY ERROR: Elevated script integrity check failed (possible TOCTOU tampering).' }
-`$raw = ConvertFrom-Json `$j
-`$splat = @{}
-foreach (`$prop in `$raw.PSObject.Properties) {
-    if (`$prop.Value -is [System.Array]) { `$splat[`$prop.Name] = @(`$prop.Value) }
-    else { `$splat[`$prop.Name] = `$prop.Value }
-}
-`$sb = [scriptblock]::Create([System.Text.Encoding]::UTF8.GetString(`$b))
-& `$sb @splat
-"@
-        $encodedCmd = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($bootstrap))
-        $argList.Add("-EncodedCommand")
-        $argList.Add($encodedCmd)
-    } else {
-        $argList.Add("-File")
-        $argList.Add((Format-Win32Arg $scriptFile))
-        if ($resolved_game_dir) { $argList.Add("-gamedir"); $argList.Add((Format-Win32Arg $resolved_game_dir)) }
-        if ($resolved_models_dir) { $argList.Add("-modelsdir"); $argList.Add((Format-Win32Arg $resolved_models_dir)) }
-        if ($roles -and $roles.Count -gt 0) { $argList.Add("-roles"); $argList.Add((Format-Win32Arg ($roles -join ","))) }
-        if ($advisortag -and $advisortag -ne "latest") { $argList.Add("-advisortag"); $argList.Add((Format-Win32Arg $advisortag)) }
-        if ($weightstag -and $weightstag -ne "latest") { $argList.Add("-weightstag"); $argList.Add((Format-Win32Arg $weightstag)) }
-        if ($mirror) { $argList.Add("-mirror"); $argList.Add((Format-Win32Arg $mirror)) }
-        if ($localadvisorzip) { $argList.Add("-localadvisorzip"); $argList.Add((Format-Win32Arg $localadvisorzip)) }
-        if ($localweightspath) { $argList.Add("-localweightspath"); $argList.Add((Format-Win32Arg $localweightspath)) }
-        if ($lang) { $argList.Add("-lang"); $argList.Add((Format-Win32Arg $lang)) }
-        if ($force) { $argList.Add("-force") }
-        if ($skipversioncheck) { $argList.Add("-skipversioncheck") }
-        if ($uninstall) { $argList.Add("-uninstall") }
-        if ($purgedata) { $argList.Add("-purgedata") }
-        if ($yes) { $argList.Add("-yes") }
-    }
-
-    Write-Step (T "elevate_running")
+function Test-IsReparsePoint {
+    param([string]$path)
+    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
     try {
-        Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList ($argList -join " ")
-        Write-Ok (T "elevate_done")
-        return $true
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
     } catch {
-        Write-Warn (T "elevate_cancel")
-        return $false
-    } finally {
-        if ($tempScript -and (Test-Path -LiteralPath $tempScript)) {
-            Remove-Item -Force -ErrorAction SilentlyContinue $tempScript
+        return $true
+    }
+}
+
+function Resolve-SafeCacheDir {
+    param([string]$fallback_work_dir)
+    $fallback = Join-Path $fallback_work_dir "cache"
+    if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $env:LOCALAPPDATA) -and (-not (Test-IsReparsePoint -path $env:LOCALAPPDATA))) {
+        $appRoot = Join-Path $env:LOCALAPPDATA "SpireAdvisor"
+        $candidate = Join-Path $appRoot "cache"
+        if ((-not (Test-IsReparsePoint -path $appRoot)) -and (-not (Test-IsReparsePoint -path $candidate))) {
+            try {
+                New-Item -ItemType Directory -Force -Path $candidate | Out-Null
+                if ((-not (Test-IsReparsePoint -path $appRoot)) -and (-not (Test-IsReparsePoint -path $candidate))) {
+                    return $candidate
+                }
+            } catch {}
         }
     }
+    New-Item -ItemType Directory -Force -Path $fallback | Out-Null
+    return $fallback
 }
 
 function Assert-DirectoryWritable {
     param([string]$target_path, [string]$hint)
     $probeDir = $target_path
-    while ($probeDir -and (-not (Test-Path $probeDir))) {
+    while ($probeDir -and (-not (Test-Path -LiteralPath $probeDir))) {
         $parent = Split-Path -Parent $probeDir
         if ($parent -eq $probeDir) { break }
         $probeDir = $parent
     }
     $errMsg = $null
-    if (-not $probeDir -or (-not (Test-Path $probeDir))) {
+    if (-not $probeDir -or (-not (Test-Path -LiteralPath $probeDir))) {
         $errMsg = (T "no_write_perm" @($target_path)) + "`n" + $hint
     } else {
         $probeFile = Join-Path $probeDir (".sa_write_test_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
         try {
             [System.IO.File]::WriteAllText($probeFile, "")
-            Remove-Item -Force -ErrorAction SilentlyContinue $probeFile
+            Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
             return
         } catch {
             $errMsg = (T "no_write_perm" @($target_path)) + " ($($_.Exception.Message))`n" + $hint
-        }
-    }
-    if ((-not $yes) -and (-not (Test-IsAdministrator))) {
-        Write-Warn (T "no_write_perm" @($target_path))
-        $ans = (Read-Host (T "ask_elevate")).Trim().ToLowerInvariant()
-        if (-not $ans -or $ans -eq "y" -or $ans -eq "yes") {
-            if (Invoke-ElevatedRelaunch -resolved_game_dir $resolvedGameDir -resolved_models_dir $resolvedModelsDir) {
-                throw "__ELEVATED_DONE__"
-            }
         }
     }
     throw $errMsg
@@ -1133,24 +1028,18 @@ if ((-not $force) -and $modOk -and $weightsOk) {
     }
 }
 
-try {
 if ($force -or (-not $modOk)) {
     $modDirCheck = Join-Path $resolvedGameDir "mods\SpireAdvisor"
-    $checkTarget = if (Test-Path $modDirCheck) { $modDirCheck } else { Join-Path $resolvedGameDir "mods" }
+    $checkTarget = if (Test-Path -LiteralPath $modDirCheck) { $modDirCheck } else { Join-Path $resolvedGameDir "mods" }
     Assert-DirectoryWritable -target_path $checkTarget -hint (T "hint_gamedir_perm")
 }
 if ((-not ($normalizedRoles -contains "none")) -and ($force -or (-not $weightsOk))) {
     Assert-DirectoryWritable -target_path $resolvedModelsDir -hint (T "hint_modelsdir_perm")
 }
-} catch {
-    if ($_.Exception.Message -eq "__ELEVATED_DONE__") { return }
-    throw
-}
 
 $workDir = Join-Path $env:TEMP ("SpireAdvisorInstaller_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
-$cacheDir = Join-Path $env:TEMP "SpireAdvisorInstaller_Cache"
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
-New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+$cacheDir = Resolve-SafeCacheDir -fallback_work_dir $workDir
 
 try {
     # 1. Install or skip Mod
