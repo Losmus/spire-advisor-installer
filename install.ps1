@@ -111,6 +111,8 @@ $MSG = @{
         found_existing_models = "\u68c0\u6d4b\u5230 {0} \u5df2\u6709 {1} \u4e2a\u6a21\u578b\u6587\u4ef6\uff0c\u662f\u5426\u76f4\u63a5\u79fb\u52a8\u5230 {2}\uff08\u8df3\u8fc7\u91cd\u65b0\u4e0b\u8f7d\uff09\uff1f[Y/n]"
         models_not_found      = "\u672a\u5728 {0} \u627e\u5230\u53ef\u5378\u8f7d\u7684\u6a21\u578b\u6587\u4ef6\u3002"
         uninstall_models_done = "\u5df2\u5378\u8f7d {0} \u4e2a\u6a21\u578b\u6587\u4ef6\uff08\u76ee\u5f55: {1}\uff09\uff0c\u6e38\u620f Mod \u5df2\u4fdd\u7559\u3002"
+        offline_advisor_warn  = "\u4f7f\u7528\u672c\u5730\u79bb\u7ebf Mod \u538b\u7f29\u5305\uff08\u5df2\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff09\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053: {0}"
+        offline_weights_warn  = "\u4f7f\u7528\u672c\u5730\u79bb\u7ebf\u6743\u91cd\u8def\u5f84\uff08\u5df2\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff09\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053: {0}"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -153,6 +155,8 @@ $MSG = @{
         found_existing_models = "Found {1} existing model file(s) in {0}. Move them to {2} (skip re-download)? [Y/n]"
         models_not_found      = "No model files found to uninstall in: {0}"
         uninstall_models_done = "Uninstalled {0} model file(s) from {1} (game mod kept)."
+        offline_advisor_warn  = "Using local offline mod archive (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: {0}"
+        offline_weights_warn  = "Using local offline weights path (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: {0}"
     }
 }
 
@@ -671,11 +675,48 @@ function Invoke-Uninstall {
     Write-Ok (T "uninstall_done")
 }
 
+function Expand-ZipSafely {
+    param([string]$zip_path, [string]$dest_dir)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Force -Path $dest_dir | Out-Null
+    $destRoot = [System.IO.Path]::GetFullPath($dest_dir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip_path)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $rawName = $entry.FullName
+            if ([string]::IsNullOrEmpty($rawName)) { continue }
+            $normName = $rawName.Replace('\', '/')
+            if ($normName.StartsWith("/") -or ($normName -match '^[A-Za-z]:') -or ($normName -match '(^|/)\.\.(/|$)')) {
+                throw "Unsafe zip entry path rejected (possible Zip Slip): '$rawName'"
+            }
+            $unixMode = (($entry.ExternalAttributes -shr 16) -band 0xF000)
+            if ($unixMode -eq 0xA000) {
+                throw "Unsafe symlink entry in zip rejected: '$rawName'"
+            }
+            $targetPath = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($dest_dir, $normName))
+            if ((-not $targetPath.StartsWith($destRoot, [System.StringComparison]::OrdinalIgnoreCase)) -and ($targetPath -ine $destRoot.TrimEnd('\', '/'))) {
+                throw "Zip entry escapes destination directory: '$rawName'"
+            }
+            if ($normName.EndsWith("/")) {
+                New-Item -ItemType Directory -Force -Path $targetPath | Out-Null
+            } else {
+                $parentDir = Split-Path -Parent $targetPath
+                if ($parentDir -and (-not (Test-Path -LiteralPath $parentDir))) {
+                    New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+                }
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $targetPath, $true)
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
 function Install-ModFromZip {
     param([string]$zip_path, [string]$game_root, [string]$work_dir)
     $extractDir = Join-Path $work_dir "advisor_extract"
-    if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-    Expand-Archive -Path $zip_path -DestinationPath $extractDir -Force
+    if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force }
+    Expand-ZipSafely -zip_path $zip_path -dest_dir $extractDir
 
     $dllFile = Get-ChildItem -Path $extractDir -Recurse -Filter "SpireAdvisor.dll" | Select-Object -First 1
     if (-not $dllFile) {
@@ -750,8 +791,8 @@ function Install-WeightsFromLocal {
         }
     } elseif ($item.Extension -eq ".zip") {
         $wExtract = Join-Path $work_dir "weights_extract"
-        if (Test-Path $wExtract) { Remove-Item -Recurse -Force $wExtract }
-        Expand-Archive -Path $local_path -DestinationPath $wExtract -Force
+        if (Test-Path -LiteralPath $wExtract) { Remove-Item -LiteralPath $wExtract -Recurse -Force }
+        Expand-ZipSafely -zip_path $local_path -dest_dir $wExtract
         $pts = Get-ChildItem -Path $wExtract -Recurse -Filter "*.pt"
         if (-not $pts) { throw "No .pt files found inside $local_path" }
         foreach ($pt in $pts) {
@@ -960,7 +1001,8 @@ if (-not $localadvisorzip) {
         $targetModVersion = $advRelease.tag_name.TrimStart('v')
     }
 } else {
-    if (-not (Test-Path $localadvisorzip)) { throw "localadvisorzip not found: $localadvisorzip" }
+    Write-Warn (T "offline_advisor_warn" @($localadvisorzip))
+    if (-not (Test-Path -LiteralPath $localadvisorzip)) { throw "localadvisorzip not found: $localadvisorzip" }
     $leaf = Split-Path -Leaf $localadvisorzip
     if ($leaf -match 'SpireAdvisor-v([^-]+)-STS2-(v\d+\.\d+\.\d+)') {
         $targetModVersion = $Matches[1]
@@ -1068,6 +1110,7 @@ try {
     } elseif ((-not $force) -and $weightsOk) {
         Write-Ok (T "skip_weights_step")
     } elseif ($localweightspath) {
+        Write-Warn (T "offline_weights_warn" @($localweightspath))
         Write-Step "Installing model weights from local path..."
         Install-WeightsFromLocal -local_path $localweightspath -target_models_dir $resolvedModelsDir -work_dir $workDir
     } else {

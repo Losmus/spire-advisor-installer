@@ -217,4 +217,32 @@ if command -v openssl >/dev/null 2>&1; then
     fi
 fi
 
+echo "[Test 9] Safe ZIP extraction (Zip Slip & symlink rejection)..."
+ZIP_HELPERS="$TMP_ROOT/zip_helpers.sh"
+sed -n '/^extract_zip()/,/^}/p' "$INSTALLER" > "$ZIP_HELPERS"
+# shellcheck source=/dev/null
+. "$ZIP_HELPERS"
+
+EVIL_SLIP_ZIP="$TMP_ROOT/evil_slip.zip"
+EVIL_LINK_ZIP="$TMP_ROOT/evil_link.zip"
+python3 - "$EVIL_SLIP_ZIP" "$EVIL_LINK_ZIP" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as zf:
+    zf.writestr("../escape.txt", "evil")
+with zipfile.ZipFile(sys.argv[2], "w") as zf:
+    zi = zipfile.ZipInfo("link.txt")
+    zi.create_system = 3
+    zi.external_attr = (0o120777 << 16)
+    zf.writestr(zi, "/etc/passwd")
+PY
+
+if (extract_zip "$EVIL_SLIP_ZIP" "$TMP_ROOT/out_slip") 2>/dev/null; then
+    echo "ASSERTION FAILED: Zip Slip entry must be rejected" >&2
+    exit 1
+fi
+if (extract_zip "$EVIL_LINK_ZIP" "$TMP_ROOT/out_link") 2>/dev/null; then
+    echo "ASSERTION FAILED: symlink entry in zip must be rejected" >&2
+    exit 1
+fi
+
 echo "ALL SH SMOKE TESTS PASSED!"

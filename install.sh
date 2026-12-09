@@ -151,6 +151,8 @@ msg() {
             found_existing_models) printf '检测到 %s 已有 %s 个模型文件，是否直接移动到 %s（跳过重新下载）？[Y/n]: ' "${2:-}" "${3:-}" "${4:-}" ;;
             models_not_found) printf '[WARN] 未在 %s 找到可卸载的模型文件。\n' "${2:-}" ;;
             uninstall_models_done) printf '[OK] 已卸载 %s 个模型文件（目录: %s），游戏 Mod 已保留。\n' "${2:-}" "${3:-}" ;;
+            offline_advisor_warn) printf '[WARN] 使用本地离线 Mod 压缩包（已跳过云端签名与 SHA-256 校验），请确保文件来自官方可信渠道: %s\n' "${2:-}" ;;
+            offline_weights_warn) printf '[WARN] 使用本地离线权重路径（已跳过云端签名与 SHA-256 校验），请确保文件来自官方可信渠道: %s\n' "${2:-}" ;;
         esac
     else
         case "$key" in
@@ -186,6 +188,8 @@ msg() {
             found_existing_models) printf 'Found %s existing model file(s) in %s. Move them to %s (skip re-download)? [Y/n]: ' "${2:-}" "${3:-}" "${4:-}" ;;
             models_not_found) printf '[WARN] No model files found to uninstall in: %s\n' "${2:-}" ;;
             uninstall_models_done) printf '[OK] Uninstalled %s model file(s) from %s (game mod kept).\n' "${2:-}" "${3:-}" ;;
+            offline_advisor_warn) printf '[WARN] Using local offline mod archive (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: %s\n' "${2:-}" ;;
+            offline_weights_warn) printf '[WARN] Using local offline weights path (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: %s\n' "${2:-}" ;;
         esac
     fi
 }
@@ -809,7 +813,8 @@ if [ -z "$ADVISOR_ZIP" ]; then
     ADV_SHA=$(find_sha256_in_release_json "$ADV_JSON" "$ADV_NAME")
     ADVISOR_ZIP="$CACHE_DIR/$ADV_NAME"
 else
-    TARGET_MOD_VER=$(basename "$ADVISOR_ZIP" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
+    msg offline_advisor_warn "$ADVISOR_ZIP"
+    TARGET_MOD_VER=$(basename -- "$ADVISOR_ZIP" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     VER_MATCH=$(basename "$ADVISOR_ZIP" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
     [ -n "$VER_MATCH" ] && EXPECTED_VER="$VER_MATCH"
 fi
@@ -914,9 +919,45 @@ extract_zip() {
     zip_file="$1"
     dest_dir="$2"
     if command -v unzip >/dev/null 2>&1; then
-        unzip -q "$zip_file" -d "$dest_dir"
+        bad_entry=$(unzip -Z -1 -- "$zip_file" | awk '
+            /^\/|^\\|^[A-Za-z]:|(^|\/)\.\.(\/|$)|\\/ { print; exit }
+        ')
+        if [ -n "$bad_entry" ]; then
+            echo "Error: unsafe zip entry path rejected (possible Zip Slip): '$bad_entry'" >&2
+            exit 1
+        fi
+        bad_link=$(unzip -Z -- "$zip_file" | awk '/^l/ { print; exit }')
+        if [ -n "$bad_link" ]; then
+            echo "Error: unsafe symlink entry in zip rejected: '$bad_link'" >&2
+            exit 1
+        fi
+        unzip -q -- "$zip_file" -d "$dest_dir"
     elif command -v python3 >/dev/null 2>&1; then
-        python3 -m zipfile -e "$zip_file" "$dest_dir"
+        python3 - "$zip_file" "$dest_dir" <<'PY'
+import os, sys, zipfile
+zip_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
+os.makedirs(dest_dir, exist_ok=True)
+with zipfile.ZipFile(zip_path, "r") as zf:
+    for info in zf.infolist():
+        name = info.filename
+        norm = name.replace("\\", "/")
+        if norm.startswith("/") or (len(norm) >= 2 and norm[1] == ":") or ".." in norm.split("/"):
+            sys.stderr.write(f"Error: unsafe zip entry path rejected: {name}\n")
+            sys.exit(1)
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            sys.stderr.write(f"Error: unsafe symlink entry in zip rejected: {name}\n")
+            sys.exit(1)
+        target = os.path.realpath(os.path.join(dest_dir, norm))
+        if target != dest_dir and not target.startswith(dest_dir + os.sep):
+            sys.stderr.write(f"Error: zip entry escapes destination: {name}\n")
+            sys.exit(1)
+        if norm.endswith("/"):
+            os.makedirs(target, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                dst.write(src.read())
+PY
     else
         echo "Error: neither unzip nor python3 found to extract $zip_file." >&2
         exit 1
@@ -978,6 +1019,7 @@ if [ "$ROLES" != "none" ]; then
     else
         mkdir -p -- "$MODELS_DIR"
         if [ -n "$LOCAL_WEIGHTS_PATH" ]; then
+            msg offline_weights_warn "$LOCAL_WEIGHTS_PATH"
             if [ -d "$LOCAL_WEIGHTS_PATH" ]; then
                 find "$LOCAL_WEIGHTS_PATH" -maxdepth 1 -name "*.pt" -exec cp -f {} "$MODELS_DIR/" \;
             elif [ "${LOCAL_WEIGHTS_PATH%.zip}" != "$LOCAL_WEIGHTS_PATH" ]; then

@@ -265,6 +265,39 @@ try {
     }
     Assert-True (Test-Path -LiteralPath $safeCache) "Resolve-SafeCacheDir created valid cache directory"
 
+    # Test 11: Safe ZIP extraction rejects Zip Slip and symlink entries
+    Write-Host "[Test 11] Safe ZIP extraction (Zip Slip & symlink rejection)..."
+    $zipAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Expand-ZipSafely' }, $false)
+    Assert-True ($null -ne $zipAst) "Found Expand-ZipSafely AST"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $evilSlipZip = Join-Path $tmpRoot "evil_slip.zip"
+    $zf = [System.IO.Compression.ZipFile]::Open($evilSlipZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $e = $zf.CreateEntry("../escape.txt")
+        $sw = New-Object System.IO.StreamWriter($e.Open())
+        $sw.Write("evil")
+        $sw.Dispose()
+    } finally { $zf.Dispose() }
+    $evilLinkZip = Join-Path $tmpRoot "evil_link.zip"
+    $zf2 = [System.IO.Compression.ZipFile]::Open($evilLinkZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $e2 = $zf2.CreateEntry("link.txt")
+        $e2.ExternalAttributes = (0xA1FF -shl 16)
+        $sw2 = New-Object System.IO.StreamWriter($e2.Open())
+        $sw2.Write("/etc/passwd")
+        $sw2.Dispose()
+    } finally { $zf2.Dispose() }
+    & {
+        $ErrorActionPreference = "Stop"
+        Invoke-Expression $zipAst.Extent.Text
+        $slipThrew = $false
+        try { Expand-ZipSafely -zip_path $evilSlipZip -dest_dir (Join-Path $tmpRoot "out_slip") } catch { $slipThrew = $true }
+        Assert-True $slipThrew "Zip Slip entry must be rejected"
+        $linkThrew = $false
+        try { Expand-ZipSafely -zip_path $evilLinkZip -dest_dir (Join-Path $tmpRoot "out_link") } catch { $linkThrew = $true }
+        Assert-True $linkThrew "Symlink entry in zip must be rejected"
+    }
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {
