@@ -86,6 +86,35 @@ resolve_lang() {
 
 UI_LANG=$(resolve_lang)
 
+is_piped_script() {
+    [ ! -t 0 ] || return 1
+    case "${0##*/}" in
+        sh|dash|bash|ash|zsh|ksh|-*) return 0 ;;
+    esac
+    [ ! -f "$0" ]
+}
+
+read_prompt() {
+    READ_INPUT=""
+    if [ -t 0 ]; then
+        read -r READ_INPUT || return 1
+        return 0
+    fi
+    if is_piped_script; then
+        if ( : < /dev/tty ) 2>/dev/null; then
+            read -r READ_INPUT < /dev/tty || return 1
+            return 0
+        fi
+        return 1
+    fi
+    read -r READ_INPUT || return 1
+    return 0
+}
+
+if [ "$YES" -eq 0 ] && is_piped_script && ! ( : < /dev/tty ) 2>/dev/null; then
+    YES=1
+fi
+
 msg() {
     key="$1"
     if [ "$UI_LANG" = "zh" ]; then
@@ -211,8 +240,11 @@ select_models_dir_interactive() {
     msg models_dir_2 "$mod_local_dir"
     msg models_dir_3
     msg models_dir_prompt
-    read -r CHOICE || CHOICE="1"
-    CHOICE=$(printf '%s' "$CHOICE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    if ! read_prompt; then
+        SELECTED_MODELS_DIR="$default_dir"
+        return
+    fi
+    CHOICE=$(printf '%s' "$READ_INPUT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     if [ -z "$CHOICE" ] || [ "$CHOICE" = "1" ]; then
         SELECTED_MODELS_DIR="$default_dir"
         return
@@ -223,7 +255,11 @@ select_models_dir_interactive() {
     fi
     if [ "$CHOICE" = "3" ]; then
         msg models_dir_input
-        read -r CUSTOM_RAW || CUSTOM_RAW=""
+        if ! read_prompt; then
+            CUSTOM_RAW=""
+        else
+            CUSTOM_RAW="$READ_INPUT"
+        fi
         CUSTOM_PATH=$(normalize_user_path "$CUSTOM_RAW")
         if [ -z "$CUSTOM_PATH" ]; then
             msg models_dir_empty
@@ -384,7 +420,16 @@ if [ "$UNINSTALL" -eq 1 ]; then
 fi
 
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/spire-advisor-XXXXXX")
-CACHE_DIR="${TMPDIR:-/tmp}/spire-advisor-cache"
+CACHE_DIR="$WORK_DIR/cache"
+if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+    USER_CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}"
+    USER_CACHE_DIR="$USER_CACHE_ROOT/spire-advisor"
+    if [ ! -L "$USER_CACHE_ROOT" ] && [ ! -L "$USER_CACHE_DIR" ]; then
+        if (umask 077 && mkdir -p -- "$USER_CACHE_DIR") 2>/dev/null && [ -d "$USER_CACHE_DIR" ] && [ -O "$USER_CACHE_DIR" ]; then
+            CACHE_DIR="$USER_CACHE_DIR"
+        fi
+    fi
+fi
 mkdir -p -- "$CACHE_DIR"
 cleanup() { rm -rf -- "$WORK_DIR"; }
 trap cleanup EXIT
@@ -546,7 +591,6 @@ fetch_json() {
 try_single_download() {
     final_url="$1"
     dest="$2"
-    curl -fL -C - --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" "$final_url" && return 0
     rm -f -- "$dest"
     curl -fL --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" "$final_url"
 }
@@ -735,7 +779,11 @@ if [ "$MODELS_DIR_EXPLICIT" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$ROLES" != "none" 
                 EXISTING_PTS=$(count_pt_files "$kd")
                 if [ "$EXISTING_PTS" -gt 0 ]; then
                     msg found_existing_models "$kd" "$EXISTING_PTS" "$MODELS_DIR"
-                    read -r ANS || ANS="y"
+                    if ! read_prompt; then
+                        ANS="y"
+                    else
+                        ANS="$READ_INPUT"
+                    fi
                     ANS=$(printf '%s' "$ANS" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
                     if [ -z "$ANS" ] || [ "$ANS" = "y" ] || [ "$ANS" = "yes" ]; then
                         move_models_dir "$kd" "$MODELS_DIR"
@@ -782,7 +830,11 @@ if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
     msg menu_4
     msg menu_5
     msg menu_prompt
-    read -r CHOICE || CHOICE="1"
+    if ! read_prompt; then
+        CHOICE="1"
+    else
+        CHOICE="$READ_INPUT"
+    fi
     [ -n "$CHOICE" ] || CHOICE="1"
     case "$CHOICE" in
         1) msg menu_keep; exit 0 ;;

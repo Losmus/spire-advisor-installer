@@ -450,15 +450,24 @@ function Invoke-SingleDownload {
     $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
     if ($curl) {
         Write-Host "    Downloading: $final_url"
-        & $curl.Source -L -C - --connect-timeout 15 --retry 2 --retry-delay 2 --ssl-no-revoke --fail --progress-bar -o $dest_path $final_url
-        if ($LASTEXITCODE -ne 0) {
+        & $curl.Source -L -C - --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path $final_url
+        if ($LASTEXITCODE -eq 0) {
+            return $true
+        }
+        Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
+        & $curl.Source -L --connect-timeout 15 --retry 2 --retry-delay 2 --fail --progress-bar -o $dest_path $final_url
+        if ($LASTEXITCODE -eq 0) {
+            return $true
+        }
+        if ($LASTEXITCODE -in @(35, 60)) {
+            Write-Warn "SSL check failed (curl exit $LASTEXITCODE); retrying with --ssl-no-revoke..."
             Remove-Item -Force -ErrorAction SilentlyContinue $dest_path
             & $curl.Source -L --connect-timeout 15 --retry 2 --retry-delay 2 --ssl-no-revoke --fail --progress-bar -o $dest_path $final_url
-            if ($LASTEXITCODE -ne 0) {
-                return $false
+            if ($LASTEXITCODE -eq 0) {
+                return $true
             }
         }
-        return $true
+        return $false
     } else {
         Write-Host "    Downloading (Invoke-WebRequest): $final_url"
         try {
@@ -772,6 +781,14 @@ function Test-IsAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Format-Win32Arg {
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $escaped = ($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
 function Invoke-ElevatedRelaunch {
     param(
         [string]$resolved_game_dir,
@@ -779,30 +796,85 @@ function Invoke-ElevatedRelaunch {
     )
     $tempScript = $null
     $scriptFile = $SCRIPT_SELF_PATH
+    $isTempScript = $false
     if (-not $scriptFile -or (-not (Test-Path -LiteralPath $scriptFile))) {
         if (-not $SCRIPT_SELF_TEXT) { return $false }
         $tempScript = Join-Path $env:TEMP ("SpireAdvisorInstaller_elevated_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
-        [System.IO.File]::WriteAllText($tempScript, $SCRIPT_SELF_TEXT, (New-Object System.Text.UTF8Encoding($false)))
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $scriptBytes = $utf8NoBom.GetBytes($SCRIPT_SELF_TEXT)
+        [System.IO.File]::WriteAllBytes($tempScript, $scriptBytes)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $expectedHash = ([System.BitConverter]::ToString($sha.ComputeHash($scriptBytes)) -replace '-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
         $scriptFile = $tempScript
+        $isTempScript = $true
     }
 
     $argList = New-Object System.Collections.Generic.List[string]
     $argList.Add("-NoExit")
     $argList.Add("-ExecutionPolicy")
     $argList.Add("Bypass")
-    $argList.Add("-File")
-    $argList.Add('"' + $scriptFile + '"')
-    if ($resolved_game_dir) { $argList.Add("-gamedir"); $argList.Add('"' + $resolved_game_dir + '"') }
-    if ($resolved_models_dir) { $argList.Add("-modelsdir"); $argList.Add('"' + $resolved_models_dir + '"') }
-    if ($roles -and $roles.Count -gt 0) { $argList.Add("-roles"); $argList.Add('"' + ($roles -join ",") + '"') }
-    if ($advisortag -and $advisortag -ne "latest") { $argList.Add("-advisortag"); $argList.Add('"' + $advisortag + '"') }
-    if ($weightstag -and $weightstag -ne "latest") { $argList.Add("-weightstag"); $argList.Add('"' + $weightstag + '"') }
-    if ($mirror) { $argList.Add("-mirror"); $argList.Add('"' + $mirror + '"') }
-    if ($localadvisorzip) { $argList.Add("-localadvisorzip"); $argList.Add('"' + $localadvisorzip + '"') }
-    if ($localweightspath) { $argList.Add("-localweightspath"); $argList.Add('"' + $localweightspath + '"') }
-    if ($lang) { $argList.Add("-lang"); $argList.Add('"' + $lang + '"') }
-    if ($force) { $argList.Add("-force") }
-    if ($skipversioncheck) { $argList.Add("-skipversioncheck") }
+
+    if ($isTempScript) {
+        $fwdParams = @{}
+        if ($resolved_game_dir) { $fwdParams["gamedir"] = $resolved_game_dir }
+        if ($resolved_models_dir) { $fwdParams["modelsdir"] = $resolved_models_dir }
+        if ($roles -and $roles.Count -gt 0) { $fwdParams["roles"] = @($roles) }
+        if ($advisortag -and $advisortag -ne "latest") { $fwdParams["advisortag"] = $advisortag }
+        if ($weightstag -and $weightstag -ne "latest") { $fwdParams["weightstag"] = $weightstag }
+        if ($mirror) { $fwdParams["mirror"] = $mirror }
+        if ($localadvisorzip) { $fwdParams["localadvisorzip"] = $localadvisorzip }
+        if ($localweightspath) { $fwdParams["localweightspath"] = $localweightspath }
+        if ($lang) { $fwdParams["lang"] = $lang }
+        if ($force) { $fwdParams["force"] = $true }
+        if ($skipversioncheck) { $fwdParams["skipversioncheck"] = $true }
+        if ($uninstall) { $fwdParams["uninstall"] = $true }
+        if ($purgedata) { $fwdParams["purgedata"] = $true }
+        if ($yes) { $fwdParams["yes"] = $true }
+
+        $paramsJsonB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($fwdParams | ConvertTo-Json -Compress)))
+        $pathB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($tempScript))
+        $bootstrap = @"
+`$ErrorActionPreference = 'Stop'
+`$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$pathB64'))
+`$j = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$paramsJsonB64'))
+`$b = [System.IO.File]::ReadAllBytes(`$p)
+`$s = [System.Security.Cryptography.SHA256]::Create()
+try { `$h = ([BitConverter]::ToString(`$s.ComputeHash(`$b)) -replace '-', '').ToLowerInvariant() } finally { `$s.Dispose() }
+if (`$h -ne '$expectedHash') { throw 'SECURITY ERROR: Elevated script integrity check failed (possible TOCTOU tampering).' }
+`$raw = ConvertFrom-Json `$j
+`$splat = @{}
+foreach (`$prop in `$raw.PSObject.Properties) {
+    if (`$prop.Value -is [System.Array]) { `$splat[`$prop.Name] = @(`$prop.Value) }
+    else { `$splat[`$prop.Name] = `$prop.Value }
+}
+`$sb = [scriptblock]::Create([System.Text.Encoding]::UTF8.GetString(`$b))
+& `$sb @splat
+"@
+        $encodedCmd = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($bootstrap))
+        $argList.Add("-EncodedCommand")
+        $argList.Add($encodedCmd)
+    } else {
+        $argList.Add("-File")
+        $argList.Add((Format-Win32Arg $scriptFile))
+        if ($resolved_game_dir) { $argList.Add("-gamedir"); $argList.Add((Format-Win32Arg $resolved_game_dir)) }
+        if ($resolved_models_dir) { $argList.Add("-modelsdir"); $argList.Add((Format-Win32Arg $resolved_models_dir)) }
+        if ($roles -and $roles.Count -gt 0) { $argList.Add("-roles"); $argList.Add((Format-Win32Arg ($roles -join ","))) }
+        if ($advisortag -and $advisortag -ne "latest") { $argList.Add("-advisortag"); $argList.Add((Format-Win32Arg $advisortag)) }
+        if ($weightstag -and $weightstag -ne "latest") { $argList.Add("-weightstag"); $argList.Add((Format-Win32Arg $weightstag)) }
+        if ($mirror) { $argList.Add("-mirror"); $argList.Add((Format-Win32Arg $mirror)) }
+        if ($localadvisorzip) { $argList.Add("-localadvisorzip"); $argList.Add((Format-Win32Arg $localadvisorzip)) }
+        if ($localweightspath) { $argList.Add("-localweightspath"); $argList.Add((Format-Win32Arg $localweightspath)) }
+        if ($lang) { $argList.Add("-lang"); $argList.Add((Format-Win32Arg $lang)) }
+        if ($force) { $argList.Add("-force") }
+        if ($skipversioncheck) { $argList.Add("-skipversioncheck") }
+        if ($uninstall) { $argList.Add("-uninstall") }
+        if ($purgedata) { $argList.Add("-purgedata") }
+        if ($yes) { $argList.Add("-yes") }
+    }
 
     Write-Step (T "elevate_running")
     try {
