@@ -38,6 +38,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$SCRIPT_SELF_PATH = $PSCommandPath
+$SCRIPT_SELF_TEXT = if ($MyInvocation.MyCommand) { $MyInvocation.MyCommand.Definition } else { "" }
 
 $BUILTIN_MIRRORS = @(
     "https://gh-proxy.com/",
@@ -104,6 +106,10 @@ $MSG = @{
         found_existing_models = "\u68c0\u6d4b\u5230 {0} \u5df2\u6709 {1} \u4e2a\u6a21\u578b\u6587\u4ef6\uff0c\u662f\u5426\u76f4\u63a5\u79fb\u52a8\u5230 {2}\uff08\u8df3\u8fc7\u91cd\u65b0\u4e0b\u8f7d\uff09\uff1f[Y/n]"
         models_not_found      = "\u672a\u5728 {0} \u627e\u5230\u53ef\u5378\u8f7d\u7684\u6a21\u578b\u6587\u4ef6\u3002"
         uninstall_models_done = "\u5df2\u5378\u8f7d {0} \u4e2a\u6a21\u578b\u6587\u4ef6\uff08\u76ee\u5f55: {1}\uff09\uff0c\u6e38\u620f Mod \u5df2\u4fdd\u7559\u3002"
+        ask_elevate           = "\u662f\u5426\u5c1d\u8bd5\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u91cd\u65b0\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\uff1f[Y/n]"
+        elevate_running       = "\u6b63\u5728\u8bf7\u6c42\u7ba1\u7406\u5458\u6743\u9650\u5e76\u5728\u65b0\u7a97\u53e3\u4e2d\u7ee7\u7eed\u5b89\u88c5..."
+        elevate_done          = "\u7ba1\u7406\u5458\u5b89\u88c5\u7a97\u53e3\u5df2\u7ed3\u675f\u3002"
+        elevate_cancel        = "\u5df2\u53d6\u6d88\u7ba1\u7406\u5458\u6743\u9650\u7533\u8bf7\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -146,6 +152,10 @@ $MSG = @{
         found_existing_models = "Found {1} existing model file(s) in {0}. Move them to {2} (skip re-download)? [Y/n]"
         models_not_found      = "No model files found to uninstall in: {0}"
         uninstall_models_done = "Uninstalled {0} model file(s) from {1} (game mod kept)."
+        ask_elevate           = "Try re-running the installer as Administrator (UAC)? [Y/n]"
+        elevate_running       = "Requesting Administrator privileges in a new window..."
+        elevate_done          = "Elevated installer window finished."
+        elevate_cancel        = "Administrator elevation canceled."
     }
 }
 
@@ -593,6 +603,59 @@ function Install-WeightsFromLocal {
     }
 }
 
+function Test-IsAdministrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-ElevatedRelaunch {
+    param(
+        [string]$resolved_game_dir,
+        [string]$resolved_models_dir
+    )
+    $tempScript = $null
+    $scriptFile = $SCRIPT_SELF_PATH
+    if (-not $scriptFile -or (-not (Test-Path -LiteralPath $scriptFile))) {
+        if (-not $SCRIPT_SELF_TEXT) { return $false }
+        $tempScript = Join-Path $env:TEMP ("SpireAdvisorInstaller_elevated_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".ps1")
+        [System.IO.File]::WriteAllText($tempScript, $SCRIPT_SELF_TEXT, (New-Object System.Text.UTF8Encoding($false)))
+        $scriptFile = $tempScript
+    }
+
+    $argList = New-Object System.Collections.Generic.List[string]
+    $argList.Add("-NoExit")
+    $argList.Add("-ExecutionPolicy")
+    $argList.Add("Bypass")
+    $argList.Add("-File")
+    $argList.Add('"' + $scriptFile + '"')
+    if ($resolved_game_dir) { $argList.Add("-gamedir"); $argList.Add('"' + $resolved_game_dir + '"') }
+    if ($resolved_models_dir) { $argList.Add("-modelsdir"); $argList.Add('"' + $resolved_models_dir + '"') }
+    if ($roles -and $roles.Count -gt 0) { $argList.Add("-roles"); $argList.Add('"' + ($roles -join ",") + '"') }
+    if ($advisortag -and $advisortag -ne "latest") { $argList.Add("-advisortag"); $argList.Add('"' + $advisortag + '"') }
+    if ($weightstag -and $weightstag -ne "latest") { $argList.Add("-weightstag"); $argList.Add('"' + $weightstag + '"') }
+    if ($mirror) { $argList.Add("-mirror"); $argList.Add('"' + $mirror + '"') }
+    if ($localadvisorzip) { $argList.Add("-localadvisorzip"); $argList.Add('"' + $localadvisorzip + '"') }
+    if ($localweightspath) { $argList.Add("-localweightspath"); $argList.Add('"' + $localweightspath + '"') }
+    if ($lang) { $argList.Add("-lang"); $argList.Add('"' + $lang + '"') }
+    if ($force) { $argList.Add("-force") }
+    if ($skipversioncheck) { $argList.Add("-skipversioncheck") }
+
+    Write-Step (T "elevate_running")
+    try {
+        Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList ($argList -join " ")
+        Write-Ok (T "elevate_done")
+        return $true
+    } catch {
+        Write-Warn (T "elevate_cancel")
+        return $false
+    } finally {
+        if ($tempScript -and (Test-Path -LiteralPath $tempScript)) {
+            Remove-Item -Force -ErrorAction SilentlyContinue $tempScript
+        }
+    }
+}
+
 function Assert-DirectoryWritable {
     param([string]$target_path, [string]$hint)
     $probeDir = $target_path
@@ -601,16 +664,29 @@ function Assert-DirectoryWritable {
         if ($parent -eq $probeDir) { break }
         $probeDir = $parent
     }
+    $errMsg = $null
     if (-not $probeDir -or (-not (Test-Path $probeDir))) {
-        throw ((T "no_write_perm" @($target_path)) + "`n" + $hint)
+        $errMsg = (T "no_write_perm" @($target_path)) + "`n" + $hint
+    } else {
+        $probeFile = Join-Path $probeDir (".sa_write_test_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+        try {
+            [System.IO.File]::WriteAllText($probeFile, "")
+            Remove-Item -Force -ErrorAction SilentlyContinue $probeFile
+            return
+        } catch {
+            $errMsg = (T "no_write_perm" @($target_path)) + " ($($_.Exception.Message))`n" + $hint
+        }
     }
-    $probeFile = Join-Path $probeDir (".sa_write_test_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
-    try {
-        [System.IO.File]::WriteAllText($probeFile, "")
-        Remove-Item -Force -ErrorAction SilentlyContinue $probeFile
-    } catch {
-        throw ((T "no_write_perm" @($target_path)) + " ($($_.Exception.Message))`n" + $hint)
+    if ((-not $yes) -and (-not (Test-IsAdministrator))) {
+        Write-Warn (T "no_write_perm" @($target_path))
+        $ans = (Read-Host (T "ask_elevate")).Trim().ToLowerInvariant()
+        if (-not $ans -or $ans -eq "y" -or $ans -eq "yes") {
+            if (Invoke-ElevatedRelaunch -resolved_game_dir $resolvedGameDir -resolved_models_dir $resolvedModelsDir) {
+                throw "__ELEVATED_DONE__"
+            }
+        }
     }
+    throw $errMsg
 }
 
 function Resolve-ModelsDirInteractive {
@@ -815,6 +891,7 @@ if ((-not $force) -and $modOk -and $weightsOk) {
     }
 }
 
+try {
 if ($force -or (-not $modOk)) {
     $modDirCheck = Join-Path $resolvedGameDir "mods\SpireAdvisor"
     $checkTarget = if (Test-Path $modDirCheck) { $modDirCheck } else { Join-Path $resolvedGameDir "mods" }
@@ -822,6 +899,10 @@ if ($force -or (-not $modOk)) {
 }
 if ((-not ($normalizedRoles -contains "none")) -and ($force -or (-not $weightsOk))) {
     Assert-DirectoryWritable -target_path $resolvedModelsDir -hint (T "hint_modelsdir_perm")
+}
+} catch {
+    if ($_.Exception.Message -eq "__ELEVATED_DONE__") { return }
+    throw
 }
 
 $workDir = Join-Path $env:TEMP ("SpireAdvisorInstaller_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
