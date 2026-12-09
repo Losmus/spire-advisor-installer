@@ -1138,7 +1138,7 @@ try {
                 [void](Assert-TrustedDownloadUrl -url $roleAsset.browser_download_url)
                 $roleSha = if ($roleAsset.sha256) { [string]$roleAsset.sha256 } else { Find-Sha256InReleaseBody -body $netRelease.body -filename $safeRoleName }
                 $destPt = Join-Path $resolvedModelsDir $safeRoleName
-                $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/$safeRoleName?download=true" })
+                $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/${safeRoleName}?download=true" })
                 Write-Step "Downloading $role weights ($safeRoleName)..."
                 Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -preferred_urls $hfUrls -force_download:$force
             }
