@@ -3,3 +3,15 @@ tmp/
 *.zip
 *.pt
 .test_tmp/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Private keys / certificates
+*.pem
+*.key
+
+# OS generated files
+.DS_Store
+Thumbs.db
