@@ -566,16 +566,50 @@ manifest_extract_release_json() {
 
     [ -n "$rows" ] || return 1
 
+    rows_file="${out_file}.rows"
+    printf '%s\n' "$rows" > "$rows_file"
     : > "$out_file"
     printf '{\n  "tag_name": "%s",\n  "assets": [\n' "$resolved_tag" >> "$out_file"
-    printf '%s\n' "$rows" | while IFS='	' read -r a_name a_sha a_url; do
-        validate_safe_asset_name "$a_name"
-        validate_trusted_download_url "$a_url"
+    while IFS='	' read -r a_name a_sha a_url; do
+        [ -n "$a_name" ] || continue
+        if ! validate_safe_asset_name "$a_name"; then
+            rm -f -- "$rows_file" "$out_file"
+            exit 1
+        fi
+        if ! validate_trusted_download_url "$a_url"; then
+            rm -f -- "$rows_file" "$out_file"
+            exit 1
+        fi
+        if ! printf '%s' "$a_sha" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+            rm -f -- "$rows_file" "$out_file"
+            echo "Error: invalid SHA-256 in signed manifest for $target_repo ($resolved_tag) asset $a_name" >&2
+            exit 1
+        fi
         printf '    {"name": "%s", "browser_download_url": "%s"},\n' "$a_name" "$a_url" >> "$out_file"
         printf '    "%s  %s"\n' "$a_sha" "$a_name" >> "$out_file"
-    done
+    done < "$rows_file"
+    rm -f -- "$rows_file"
     printf '  ]\n}\n' >> "$out_file"
     return 0
+}
+
+find_sha256_in_release_json() {
+    json_file="$1"
+    target_name="$2"
+    [ -s "$json_file" ] && [ -n "$target_name" ] || return 0
+    awk -v fname="$target_name" '
+        {
+            gsub(/\\r\\n|\\n|\\r/, "\n")
+            n = split($0, lines, "\n")
+            for (i = 1; i <= n; i++) {
+                line = lines[i]
+                if (index(line, fname) > 0 && match(line, /[0-9a-fA-F]{64}/)) {
+                    print tolower(substr(line, RSTART, RLENGTH))
+                    exit
+                }
+            }
+        }
+    ' "$json_file"
 }
 
 fetch_json() {
@@ -690,9 +724,22 @@ check_weights_up_to_date() {
     net_json="$1"
     [ "$ROLES" = "none" ] && return 0
     [ -d "$MODELS_DIR" ] || return 1
-    # Extract "<64-hex> <file>.pt" pairs from release body
+    # Extract "<64-hex> <file>.pt" pairs from release body (handles both manifest and single-line GitHub API JSON)
     pt_list="$WORK_DIR/pt_checksums.txt"
-    grep -Eo '[0-9a-fA-F]{64}[[:space:]]+[^[:space:]`"]+\.pt' "$net_json" | awk '{print tolower($1), $2}' > "$pt_list" || true
+    awk '
+        {
+            gsub(/\\r\\n|\\n|\\r/, "\n")
+            n = split($0, lines, "\n")
+            for (i = 1; i <= n; i++) {
+                line = lines[i]
+                if (match(line, /[0-9a-fA-F]{64}[ \t]+[A-Za-z0-9._][A-Za-z0-9._-]*\.pt/)) {
+                    seg = substr(line, RSTART, RLENGTH)
+                    split(seg, parts, /[ \t]+/)
+                    print tolower(parts[1]), parts[2]
+                }
+            }
+        }
+    ' "$net_json" > "$pt_list" || true
     [ -s "$pt_list" ] || return 1
 
     if [ "$ROLES" = "all" ]; then
@@ -740,6 +787,7 @@ fi
 if [ -z "$ADVISOR_ZIP" ]; then
     ADV_JSON="$WORK_DIR/adv.json"
     if [ "$HAS_MANIFEST" -eq 0 ] || ! manifest_extract_release_json "$MANIFEST_JSON" "YuuLuo/spire-advisor" "$ADVISOR_TAG" "$ADV_JSON"; then
+        echo "[WARN] Signed checksums manifest unavailable for YuuLuo/spire-advisor ($ADVISOR_TAG); falling back to direct api.github.com." >&2
         if [ "$ADVISOR_TAG" = "latest" ]; then
             API_URL="https://api.github.com/repos/YuuLuo/spire-advisor/releases/latest"
         else
@@ -758,7 +806,7 @@ if [ -z "$ADVISOR_ZIP" ]; then
     TARGET_MOD_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     EXPECTED_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
     [ -n "$EXPECTED_VER" ] || EXPECTED_VER="v0.114.0"
-    ADV_SHA=$(grep -E "$ADV_NAME" "$ADV_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
+    ADV_SHA=$(find_sha256_in_release_json "$ADV_JSON" "$ADV_NAME")
     ADVISOR_ZIP="$CACHE_DIR/$ADV_NAME"
 else
     TARGET_MOD_VER=$(basename "$ADVISOR_ZIP" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
@@ -798,6 +846,7 @@ fi
 NET_JSON="$WORK_DIR/net.json"
 if [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then
     if [ "$HAS_MANIFEST" -eq 0 ] || ! manifest_extract_release_json "$MANIFEST_JSON" "YuuLuo/spirenet" "$WEIGHTS_TAG" "$NET_JSON"; then
+        echo "[WARN] Signed checksums manifest unavailable for YuuLuo/spirenet ($WEIGHTS_TAG); falling back to direct api.github.com." >&2
         if [ "$WEIGHTS_TAG" = "latest" ]; then
             NET_API="https://api.github.com/repos/YuuLuo/spirenet/releases/latest"
         else
@@ -947,7 +996,7 @@ if [ "$ROLES" != "none" ]; then
                     validate_trusted_download_url "$PACK_URL"
                     PACK_NAME=$(basename "$PACK_URL")
                     validate_safe_asset_name "$PACK_NAME"
-                    PACK_SHA=$(grep -E "$PACK_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
+                    PACK_SHA=$(find_sha256_in_release_json "$NET_JSON" "$PACK_NAME")
                     PACK_ZIP="$CACHE_DIR/$PACK_NAME"
                     download_with_verify "$PACK_URL" "$PACK_ZIP" "$PACK_SHA"
                     W_EXT="$WORK_DIR/w_extract"
@@ -970,7 +1019,7 @@ if [ "$ROLES" != "none" ]; then
                         validate_trusted_download_url "$PT_URL"
                         PT_NAME=$(basename "$PT_URL")
                         validate_safe_asset_name "$PT_NAME"
-                        PT_SHA=$(grep -E "$PT_NAME" "$NET_JSON" | grep -Eo '[0-9a-fA-F]{64}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)
+                        PT_SHA=$(find_sha256_in_release_json "$NET_JSON" "$PT_NAME")
                         HF_URLS=""
                         for hf_base in $HF_WEIGHTS_MIRRORS; do
                             HF_URLS="$HF_URLS ${hf_base}/${PT_NAME}?download=true"

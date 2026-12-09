@@ -391,6 +391,7 @@ function Get-GitHubRelease {
             return $fromManifest
         }
     }
+    Write-Warn "Signed checksums manifest unavailable for $repo ($tag); falling back to direct api.github.com."
     $endpoint = if ($tag -eq "latest" -or -not $tag) {
         "https://api.github.com/repos/$repo/releases/latest"
     } else {

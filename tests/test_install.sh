@@ -171,6 +171,40 @@ manifest_extract_release_json "$SYN_MANIFEST" "YuuLuo/spire-advisor" "latest" "$
 grep -q '"tag_name": "v1.7.4"' "$SYN_OUT"
 grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  SpireAdvisor-v1.7.4-STS2-v0.114.0.zip' "$SYN_OUT"
 
+# Unsafe manifest entry must fail even inside negated conditional (no subshell swallow)
+BAD_MANIFEST="$TMP_ROOT/bad_checksums.json"
+cat > "$BAD_MANIFEST" <<'EOF'
+{
+  "repos": {
+    "YuuLuo/spire-advisor": {
+      "latest": "v1.7.4",
+      "releases": {
+        "v1.7.4": {
+          "assets": {
+            "../evil.zip": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.4/evil.zip"
+            }
+          }
+        }
+      }
+    }
+  }
+}
+EOF
+if (manifest_extract_release_json "$BAD_MANIFEST" "YuuLuo/spire-advisor" "latest" "$TMP_ROOT/bad_out.json") 2>/dev/null; then
+    echo "ASSERTION FAILED: unsafe manifest asset must fail extraction" >&2
+    exit 1
+fi
+
+# Single-line GitHub API JSON body multi-file SHA-256 parsing
+API_JSON="$TMP_ROOT/api_release.json"
+printf '{"tag_name":"v1.0.0","body":"Checksums:\\r\\n1111111111111111111111111111111111111111111111111111111111111111  IRONCLAD-v1.pt\\r\\n2222222222222222222222222222222222222222222222222222222222222222  SILENT-v1.pt\\r\\n"}\n' > "$API_JSON"
+GOT_IRON=$(find_sha256_in_release_json "$API_JSON" "IRONCLAD-v1.pt")
+GOT_SILENT=$(find_sha256_in_release_json "$API_JSON" "SILENT-v1.pt")
+[ "$GOT_IRON" = "1111111111111111111111111111111111111111111111111111111111111111" ] || { echo "ASSERTION FAILED: wrong IRONCLAD sha: $GOT_IRON" >&2; exit 1; }
+[ "$GOT_SILENT" = "2222222222222222222222222222222222222222222222222222222222222222" ] || { echo "ASSERTION FAILED: wrong SILENT sha: $GOT_SILENT" >&2; exit 1; }
+
 if command -v openssl >/dev/null 2>&1; then
     openssl genrsa -out "$TMP_ROOT/priv.pem" 2048 >/dev/null 2>&1
     openssl rsa -in "$TMP_ROOT/priv.pem" -pubout -out "$TMP_ROOT/pub.pem" >/dev/null 2>&1
