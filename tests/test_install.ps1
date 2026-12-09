@@ -117,6 +117,23 @@ try {
     Assert-True $permFailed "Non-writable modelsdir must throw before install"
     Assert-True ($permMsg -match 'No write permission' -and $permMsg -match '-modelsdir') "Permission error includes clear hint ($permMsg)"
 
+    # Test 7: Missing drive in Steam libraryfolders.vdf does not crash Find-Sts2GameDir
+    Write-Host "[Test 7] Missing drive tolerance in Find-Sts2GameDir..."
+    $fakeSteamLib = Join-Path $tmpRoot "FakeSteamLib"
+    $fakeSts2 = Join-Path $fakeSteamLib "steamapps\common\Slay the Spire 2"
+    New-Item -ItemType Directory -Force -Path $fakeSts2 | Out-Null
+    Set-Content -Path (Join-Path $fakeSts2 "release_info.json") -Value '{"version":"v0.114.0","commit":"a7b9a9c0"}'
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($rawText, [ref]$null, [ref]$null)
+    $findFnAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Find-Sts2GameDir' }, $false)
+    Assert-True ($null -ne $findFnAst) "Found Find-Sts2GameDir AST"
+    $foundDir = & {
+        $ErrorActionPreference = "Stop"
+        Invoke-Expression $findFnAst.Extent.Text
+        function Get-SteamLibraryPaths { return @("Q:\NonExistentSteamDrive", $fakeSteamLib) }
+        Find-Sts2GameDir -explicit_dir ""
+    }
+    Assert-True ($foundDir -eq $fakeSts2) "Find-Sts2GameDir skipped missing drive Q: and found $fakeSts2"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

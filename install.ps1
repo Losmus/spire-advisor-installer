@@ -159,7 +159,7 @@ function Get-SteamLibraryPaths {
             $matches = [regex]::Matches($content, '"path"\s+"([^"]+)"')
             foreach ($m in $matches) {
                 $libPath = $m.Groups[1].Value.Replace('\\', '\').TrimEnd('\')
-                if ($libPath -and -not $libs.Contains($libPath)) {
+                if ($libPath -and (Test-Path -LiteralPath $libPath) -and -not $libs.Contains($libPath)) {
                     $libs.Add($libPath)
                 }
             }
@@ -180,13 +180,13 @@ function Find-Sts2GameDir {
 
     $candidates = New-Object System.Collections.Generic.List[string]
     foreach ($lib in (Get-SteamLibraryPaths)) {
-        $candidates.Add((Join-Path $lib "steamapps\common\Slay the Spire 2"))
+        $candidates.Add([System.IO.Path]::Combine($lib, "steamapps\common\Slay the Spire 2"))
     }
     $candidates.Add("C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2")
     $candidates.Add("C:\Program Files\Steam\steamapps\common\Slay the Spire 2")
 
     foreach ($c in $candidates) {
-        if ((Test-Path (Join-Path $c "SlayTheSpire2.exe")) -or (Test-Path (Join-Path $c "release_info.json"))) {
+        if ((Test-Path -LiteralPath ([System.IO.Path]::Combine($c, "SlayTheSpire2.exe"))) -or (Test-Path -LiteralPath ([System.IO.Path]::Combine($c, "release_info.json")))) {
             return $c
         }
     }
