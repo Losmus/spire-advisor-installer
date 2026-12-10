@@ -3,6 +3,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $installer = Join-Path $repoRoot "install.ps1"
 $tmpRoot = Join-Path $env:TEMP ("sa_installer_test_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$origLocalAppData = $env:LOCALAPPDATA
 
 function Assert-True($cond, $msg) {
     if (-not $cond) { throw "ASSERTION FAILED: $msg" }
@@ -10,6 +11,9 @@ function Assert-True($cond, $msg) {
 
 try {
     New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+    $isolatedLocalAppData = Join-Path $tmpRoot "LocalAppData"
+    New-Item -ItemType Directory -Force -Path $isolatedLocalAppData | Out-Null
+    $env:LOCALAPPDATA = $isolatedLocalAppData
 
     # Build synthetic release zips (including core files checked by Test-ModUpToDate)
     $pkgSrc = Join-Path $tmpRoot "pkg_src\SpireAdvisor-v1.7.4-STS2-v0.114.0\mod\SpireAdvisor"
@@ -97,8 +101,14 @@ try {
     Assert-True (Test-Path (Join-Path $modelsDir "IRONCLAD-test.pt")) "Models kept without -purgedata"
     Assert-True (Test-Path (Join-Path $otherMod "keep.txt")) "OtherMod still untouched"
 
+    $sentinelDefaultModels = Join-Path $isolatedLocalAppData "SpireAdvisor\models"
+    New-Item -ItemType Directory -Force -Path $sentinelDefaultModels | Out-Null
+    $sentinelFile = Join-Path $sentinelDefaultModels "keep-default.pt"
+    Set-Content -Path $sentinelFile -Value "keep"
+
     & $installer -gamedir $gameDir -modelsdir $modelsDir -uninstall -purgedata -yes
     Assert-True (-not (Test-Path $appData)) "AppData purged with -PurgeData"
+    Assert-True (Test-Path $sentinelFile) "Default LOCALAPPDATA models must not be purged when custom -modelsdir is specified"
 
     # Test 6: Pre-flight writability check fails fast with clear hint
     Write-Host "[Test 6] Pre-flight writability check..."
@@ -344,6 +354,7 @@ try {
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {
+    $env:LOCALAPPDATA = $origLocalAppData
     if (Test-Path $tmpRoot) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmpRoot
     }

@@ -661,7 +661,11 @@ function Invoke-Uninstall {
     $defaultModelsDir = if ($defaultDataDir) { Join-Path $defaultDataDir "models" } else { "" }
 
     if ($purge) {
-        if ($defaultDataDir -and (Test-Path -LiteralPath $defaultDataDir)) {
+        $normTarget = if ($target_models_dir) { $target_models_dir.TrimEnd('\', '/') } else { "" }
+        $normDefaultModels = if ($defaultModelsDir) { $defaultModelsDir.TrimEnd('\', '/') } else { "" }
+        $isDefaultModelsTarget = (-not $normTarget) -or ($normDefaultModels -and ($normTarget -ieq $normDefaultModels))
+
+        if ($isDefaultModelsTarget -and $defaultDataDir -and (Test-Path -LiteralPath $defaultDataDir)) {
             if ((Split-Path -Leaf $defaultDataDir) -ieq "SpireAdvisor") {
                 Remove-Item -LiteralPath $defaultDataDir -Recurse -Force
                 Write-Ok "Purged default data directory: $defaultDataDir"
@@ -669,9 +673,7 @@ function Invoke-Uninstall {
         }
 
         if ($target_models_dir -and (Test-Path -LiteralPath $target_models_dir)) {
-            $normTarget = $target_models_dir.TrimEnd('\', '/')
-            $normDefaultModels = if ($defaultModelsDir) { $defaultModelsDir.TrimEnd('\', '/') } else { "" }
-            if ($normTarget -ine $normDefaultModels) {
+            if (-not $isDefaultModelsTarget) {
                 $removedCount = 0
                 foreach ($pt in @(Get-ChildItem -LiteralPath $target_models_dir -Filter "*.pt" -File -ErrorAction SilentlyContinue)) {
                     Remove-Item -LiteralPath $pt.FullName -Force
