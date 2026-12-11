@@ -1,0 +1,32 @@
+SpireAdvisor & SpireNet 安装器（Windows 简体中文版）
+========================================================
+
+一、使用步骤
+1. 请务必先将本压缩包【完整解压】到一个普通文件夹中（不要直接在压缩软件里双击运行）。
+2. 双击「安装或更新.bat」即可自动检测《杀戮尖塔2》目录、校验版本并下载安装/更新 Mod 与模型权重。
+3. 如需卸载，双击「卸载.bat」，按提示选择是否同时删除模型权重与配置。
+
+二、文件说明
+- 安装或更新.bat : 启动同目录 install.ps1（默认简体中文界面）
+- 卸载.bat       : 调用 install.ps1 -uninstall 执行卸载
+- install.ps1    : 核心安装脚本（请勿单独删除或移动）
+- 使用说明.txt   : 本说明文件
+
+三、常见问题（FAQ）
+1. 提示“游戏版本与当前 Mod 不一致”
+   - 游戏刚更新时，原作者可能尚未发布适配新版本的 Mod，请关注原作者更新公告。
+   - 如确需尝试安装旧版本，交互模式下会进行两次确认并明确提示风险；不建议在未确认兼容时强行安装。
+2. 提示无法找到《杀戮尖塔2》目录
+   - 按提示直接输入或拖入游戏根目录（包含 release_info.json 的文件夹）。
+3. 提示文件被占用 / 无法替换 DLL
+   - 请先完全退出《杀戮尖塔2》及后台 Python 进程后重试。
+4. 下载慢或失败
+   - 安装脚本内置直连与多个镜像源自动回退，并会校验签名与 SHA-256，重新运行支持断点续传。
+
+四、高级命令行用法（在解压目录打开 PowerShell）
+- 仅安装指定角色权重：.\install.ps1 -lang zh -roles ironclad,silent
+- 仅卸载 Mod 保留模型：.\install.ps1 -lang zh -uninstall
+- 卸载并清理数据：     .\install.ps1 -lang zh -uninstall -purgedata
+- 手动指定游戏目录：   .\install.ps1 -lang zh -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
+
+项目地址：https://github.com/Losmus/spire-advisor-installer
