@@ -379,21 +379,74 @@ detect_game_dir() {
         return
     fi
     if [ "$OS_NAME" = "Darwin" ]; then
-        DEFAULT_APP="$HOME/Library/Application Support/Steam/steamapps/common/Slay the Spire 2/SlayTheSpire2.app"
-        if [ -d "$DEFAULT_APP/Contents/MacOS" ]; then
-            printf '%s\n' "$DEFAULT_APP"
-            return
-        fi
+        steam_roots="$HOME/Library/Application Support/Steam"
     else
-        for cand in \
-            "$HOME/.local/share/Steam/steamapps/common/Slay the Spire 2" \
-            "$HOME/.steam/steam/steamapps/common/Slay the Spire 2"; do
-            if [ -f "$cand/release_info.json" ]; then
+        steam_roots="$HOME/.local/share/Steam
+$HOME/.steam/steam
+$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+    fi
+
+    old_ifs="$IFS"
+    IFS='
+'
+    for sroot in $steam_roots; do
+        [ -d "$sroot" ] || continue
+        if [ "$OS_NAME" = "Darwin" ]; then
+            cand="$sroot/steamapps/common/Slay the Spire 2/SlayTheSpire2.app"
+            if [ -d "$cand/Contents/MacOS" ]; then
+                IFS="$old_ifs"
                 printf '%s\n' "$cand"
                 return
             fi
-        done
+        else
+            cand="$sroot/steamapps/common/Slay the Spire 2"
+            if [ -f "$cand/release_info.json" ]; then
+                IFS="$old_ifs"
+                printf '%s\n' "$cand"
+                return
+            fi
+        fi
+
+        vdf="$sroot/steamapps/libraryfolders.vdf"
+        if [ -f "$vdf" ]; then
+            lib_paths=$(awk -F'"' '/"path"/ { print $4 }' "$vdf" | sed 's|\\\\|/|g' || true)
+            for lpath in $lib_paths; do
+                [ -n "$lpath" ] || continue
+                if [ "$OS_NAME" = "Darwin" ]; then
+                    cand="$lpath/steamapps/common/Slay the Spire 2/SlayTheSpire2.app"
+                    if [ -d "$cand/Contents/MacOS" ]; then
+                        IFS="$old_ifs"
+                        printf '%s\n' "$cand"
+                        return
+                    fi
+                else
+                    cand="$lpath/steamapps/common/Slay the Spire 2"
+                    if [ -f "$cand/release_info.json" ]; then
+                        IFS="$old_ifs"
+                        printf '%s\n' "$cand"
+                        return
+                    fi
+                fi
+            done
+        fi
+    done
+    IFS="$old_ifs"
+
+    if [ "$YES" -eq 0 ] && [ -t 0 ]; then
+        if [ "$UI_LANG" = "zh" ]; then
+            printf '未能自动定位《杀戮尖塔2》，请输入或拖入游戏目录路径: ' >&2
+        else
+            printf 'Could not auto-detect Slay the Spire 2. Enter or drag-and-drop game folder path: ' >&2
+        fi
+        if read_prompt; then
+            entered=$(strip_quotes "$READ_INPUT")
+            if [ -n "$entered" ] && [ -d "$entered" ]; then
+                printf '%s\n' "$entered"
+                return
+            fi
+        fi
     fi
+
     echo "Error: could not auto-detect Slay the Spire 2. Pass --game-dir explicitly." >&2
     exit 1
 }
@@ -485,8 +538,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+is_mainland_china_user() {
+    loc="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    case "$loc" in
+        zh_CN*|zh-CN*|zh_SG*) return 0 ;;
+    esac
+    case "${TZ:-}" in
+        *Asia/Shanghai*|*Asia/Chongqing*|*Asia/Harbin*|*Asia/Urumqi*|PRC) return 0 ;;
+    esac
+    return 1
+}
+
 BUILTIN_MIRRORS="https://gh-proxy.com/ https://v4.gh-proxy.org/ https://ghfast.top/ https://ghproxy.net/"
-HF_WEIGHTS_MIRRORS="https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
+if is_mainland_china_user; then
+    HF_WEIGHTS_MIRRORS="https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
+else
+    HF_WEIGHTS_MIRRORS="https://huggingface.co/Losmus/spirenet-sts2/resolve/main https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main"
+fi
 CHECKSUMS_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json"
 CHECKSUMS_SIG_RAW_URL="https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
 MIN_MANIFEST_GENERATED_AT="2026-12-09T00:00:00Z"
@@ -1001,6 +1069,21 @@ elif [ -z "$LOCAL_WEIGHTS_PATH" ] && check_weights_up_to_date "$NET_JSON"; then
     WEIGHTS_OK=1
 fi
 
+confirm_purge_data_interactive() {
+    [ "$PURGE_DATA" -eq 1 ] && return
+    [ "$YES" -eq 1 ] && return
+    if [ "$UI_LANG" = "zh" ]; then
+        printf '是否同时清理已下载的模型权重和配置文件？ [y/N]: '
+    else
+        printf 'Also remove downloaded model weights and config? [y/N]: '
+    fi
+    if read_prompt; then
+        case "$READ_INPUT" in
+            y|Y|yes|YES|Yes) PURGE_DATA=1 ;;
+        esac
+    fi
+}
+
 if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
     if [ "$YES" -eq 1 ]; then
         msg mod_up_to_date "v$TARGET_MOD_VER"
@@ -1029,7 +1112,36 @@ if [ "$FORCE" -eq 0 ] && [ "$MOD_OK" -eq 1 ] && [ "$WEIGHTS_OK" -eq 1 ]; then
             exit 0
             ;;
         4) uninstall_models_only "$MODELS_DIR"; exit 0 ;;
-        5) do_uninstall; exit 0 ;;
+        5) confirm_purge_data_interactive; do_uninstall; exit 0 ;;
+        *) msg menu_invalid; exit 0 ;;
+    esac
+fi
+
+if [ "$FORCE" -eq 0 ] && [ "$YES" -eq 0 ] && [ -d "$MODS_DIR/SpireAdvisor" ] && { [ "$MOD_OK" -eq 0 ] || [ "$WEIGHTS_OK" -eq 0 ]; }; then
+    echo ""
+    if [ "$UI_LANG" = "zh" ]; then
+        echo "检测到本地 SpireAdvisor 安装不完整或版本过旧："
+        echo "  [1] 修复 / 升级到最新版本（推荐，直接回车）"
+        echo "  [2] 卸载 SpireAdvisor"
+        echo "  [3] 取消并退出"
+        printf '请选择 [1-3, 默认 1]: '
+    else
+        echo "Detected an incomplete or outdated SpireAdvisor installation:"
+        echo "  [1] Repair / upgrade to latest (recommended, press Enter)"
+        echo "  [2] Uninstall SpireAdvisor"
+        echo "  [3] Cancel and exit"
+        printf 'Choose an option [1-3, default 1]: '
+    fi
+    if ! read_prompt; then
+        P_CHOICE="1"
+    else
+        P_CHOICE="$READ_INPUT"
+    fi
+    [ -n "$P_CHOICE" ] || P_CHOICE="1"
+    case "$P_CHOICE" in
+        1) ;;
+        2) confirm_purge_data_interactive; do_uninstall; exit 0 ;;
+        3) msg menu_keep; exit 0 ;;
         *) msg menu_invalid; exit 0 ;;
     esac
 fi
@@ -1216,6 +1328,16 @@ if [ "$ROLES" != "none" ]; then
             fi
         fi
         echo "[OK] Weights installed to $MODELS_DIR"
+        norm_m="${MODELS_DIR%/}"
+        norm_def="${DEFAULT_MODELS_DIR%/}"
+        norm_mod_m="${MODS_DIR%/}/SpireAdvisor/models"
+        if [ -n "$norm_m" ] && [ "$norm_m" != "$norm_def" ] && [ "$norm_m" != "$norm_mod_m" ]; then
+            if [ "$UI_LANG" = "zh" ]; then
+                echo "[NOTICE] 您选择了自定义模型目录 ($MODELS_DIR)。请确保在 SpireAdvisor 游戏内设置或 SpireAdvisor.config.json 中指向该路径。"
+            else
+                echo "[NOTICE] Custom models directory selected ($MODELS_DIR). Please ensure SpireAdvisor in-game settings or SpireAdvisor.config.json points to this path."
+            fi
+        fi
     fi
 fi
 

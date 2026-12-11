@@ -9,11 +9,11 @@ No need to clone this repository or upstream sources — it fetches official pre
 ## Features
 
 - **Zero dependencies**: Windows uses built-in PowerShell 5.1; macOS / Linux uses POSIX `sh` + `curl`.
-- **Automatic game detection**: Windows reads the Steam registry and parses `libraryfolders.vdf` across all Steam libraries; macOS / Linux checks standard Steam paths.
+- **Automatic game detection**: Windows reads the Steam registry and parses `libraryfolders.vdf` across all Steam libraries; macOS / Linux (including Flatpak / Steam Deck) also parses `libraryfolders.vdf`.
 - **Strict game version check**: Verifies `release_info.json` (e.g. `v0.114.0`) before installing to prevent version-mismatch crashes.
-- **Resumable downloads & automatic mirror failover**: Downloads `.pt` weights preferentially from `hf-mirror.com/Losmus/spirenet-sts2` / Hugging Face with upstream SHA-256 verification, and automatically falls back to GitHub Releases + built-in mirrors (`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`) if unavailable or updated, or accepts a custom `-mirror` prefix.
-- **Role-selective weights**: Install the all-in-one 6-role pack (`all`) or only specific characters (e.g. `ironclad,silent`) to save bandwidth.
-- **Smart integrity check & non-destructive updates**: Checks local mod core files, version, and weights SHA-256. Repairs broken installs or upgrades outdated versions automatically; when already up to date, shows a simple `1/2/3` menu (keep / force repair / uninstall) for non-technical players, while preserving `SpireAdvisor.config.json`, mod-local `models/`, and other mods.
+- **RSA-signed manifest & mirror failover**: Verifies `checksums.json` / `checksums.json.sig` with an embedded RSA-2048 public key before checking every asset's SHA-256. Orders Hugging Face vs. `hf-mirror.com` automatically by locale/timezone, supports resumable downloads, and falls back to GitHub Releases + built-in mirrors (`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`).
+- **Role-selective weights**: Install the all-in-one 6-role pack (`all`) or only specific characters (e.g. `ironclad,silent`) to save bandwidth; automatically prunes outdated per-role `.pt` files and stale cached archives on upgrade.
+- **Smart integrity check & non-destructive updates**: Checks local mod core files, version, and weights SHA-256. Guards against running-game / locked DLL writes and performs atomic directory swaps to preserve `SpireAdvisor.config.json`. When already up to date, provides a `1-5` interactive menu (keep / force repair / move models dir / uninstall models only / uninstall SpireAdvisor) and lets you choose the models directory (user dir / game mod dir / custom dir).
 - **Automatic bilingual UI**: Automatically displays Chinese or English prompts based on OS locale (or override with `-lang zh|en`).
 - **All-lowercase CLI options**: Every parameter name is lowercase for effortless typing.
 
@@ -21,7 +21,9 @@ No need to clone this repository or upstream sources — it fetches official pre
 
 ## Quick Start
 
-### Windows (PowerShell)
+### Windows (`install.bat` or PowerShell)
+
+**Double-click `install.bat`**: Runs local `install.ps1` if present next to it; otherwise fetches `install.ps1` only from the official GitHub raw URL (no untrusted third-party proxy execution, and no unconditional UAC elevation).
 
 **One-line install (auto-detects game directory and installs all 6 character weights):**
 
@@ -85,4 +87,10 @@ Run the offline smoke tests (simulates fresh install, config/model preservation,
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\test_install.ps1
+```
+
+macOS / Linux offline smoke tests:
+
+```sh
+sh ./tests/test_install.sh
 ```

@@ -1358,6 +1358,12 @@ try {
     Write-Ok (T "install_done")
     Write-Host "    Mod path   : $(Join-Path $resolvedGameDir 'mods\SpireAdvisor')"
     Write-Host "    Models path: $resolvedModelsDir"
+    $normResolvedModels = $resolvedModelsDir.TrimEnd('\', '/')
+    $normDefaultModels = $defaultModelsDir.TrimEnd('\', '/')
+    $normModLocalModels = ([System.IO.Path]::Combine($resolvedGameDir, "mods\SpireAdvisor\models")).TrimEnd('\', '/')
+    if (($normResolvedModels -ine $normDefaultModels) -and ($normResolvedModels -ine $normModLocalModels)) {
+        Write-Warn "Custom models directory selected ($resolvedModelsDir). Ensure SpireAdvisor in-game settings or SpireAdvisor.config.json points to this path."
+    }
     Write-Host "    $(T 'next_step')"
 } finally {
     if (Test-Path -LiteralPath $workDir) {

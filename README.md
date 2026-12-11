@@ -9,11 +9,11 @@
 ## 特性
 
 - **零依赖**：Windows 仅使用系统自带 PowerShell 5.1；macOS / Linux 使用 POSIX `sh` + `curl`。
-- **自动定位游戏目录**：Windows 自动读取 Steam 注册表与 `libraryfolders.vdf` 遍历多盘符库目录；macOS/Linux 检查默认 Steam 路径。
+- **自动定位游戏目录**：Windows 自动读取 Steam 注册表与 `libraryfolders.vdf` 遍历多盘符库目录；macOS/Linux（含 Flatpak / Steam Deck）同样自动解析 `libraryfolders.vdf`。
 - **游戏版本强校验**：安装前核对 `release_info.json`（如 `v0.114.0`），不匹配时中止安装，避免版本错配导致闪退。
-- **断点续传与多镜像自动容灾**：优先从 Hugging Face 国内镜像（`hf-mirror.com/Losmus/spirenet-sts2`）高速拉取 `.pt` 权重并核对上游 SHA-256；若镜像缺失或新版哈希不一致，自动无缝回退到 GitHub 原地址及内置加速镜像（`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`），也支持 `-mirror` 手动指定前缀。
-- **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），大幅减少下载体积。
-- **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件与版本号、核对权重 SHA-256。若文件缺损或有新版则自动修复/升级；若已是最新，交互模式下提供 `1/2/3` 菜单（保持现状 / 强制修复重装 / 卸载），零命令行基础也能直接操作。
+- **RSA 签名校验与多镜像容灾**：安装前使用内置 RSA-2048 公钥验证 `checksums.json` / `checksums.json.sig` 签名，再核对每个下载资产的 SHA-256；根据系统区域自动在 Hugging Face 官方源与 `hf-mirror.com` 之间选择最优顺序，缺失或哈希不一致时自动回退 GitHub 原地址及内置加速镜像（`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`），支持断点续传。
+- **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），升级时自动清理同角色旧版 `.pt` 与过期缓存包。
+- **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件、版本号与权重 SHA-256。升级时先进行进程占用/DLL 锁检测并采用原子重命名替换以保护 `SpireAdvisor.config.json`；若已是最新，交互模式下提供 `1-5` 菜单（保持现状 / 强制修复重装 / 移动模型目录 / 仅卸载模型 / 卸载 SpireAdvisor），并支持选择模型安装位置（默认用户目录 / 游戏 Mod 目录 / 自定义目录）。
 - **自动双语提示**：根据系统语言自动切换中文 / 英文提示（也可用 `-lang zh|en` 手动指定）。
 - **纯小写参数**：所有命令行参数统一为纯小写，无需区分大小写。
 
@@ -21,7 +21,9 @@
 
 ## 快速使用
 
-### Windows（PowerShell）
+### Windows（双击 `install.bat` 或 PowerShell）
+
+**双击运行 `install.bat`**：若同目录存在 `install.ps1` 则直接本地调用，否则仅从官方 GitHub 源拉取 `install.ps1`（不使用第三方反代执行脚本，也不无条件请求管理员权限）。
 
 **一行命令安装（默认自动探测游戏目录并安装全 6 角色权重）：**
 
@@ -85,4 +87,10 @@ curl -fsSL https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\test_install.ps1
+```
+
+macOS / Linux 离线冒烟测试：
+
+```sh
+sh ./tests/test_install.sh
 ```
