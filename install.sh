@@ -255,8 +255,8 @@ assert_dir_writable() {
 normalize_user_path() {
     raw="$1"
     trimmed=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/\\ / /g' -e 's:/*$::')
+    # shellcheck disable=SC2088
     case "$trimmed" in
-        # shellcheck disable=SC2088
         "~/"*) trimmed="$HOME/${trimmed#~/}" ;;
     esac
     printf '%s' "$trimmed"
