@@ -1,3 +1,6 @@
+# Local dev & debug workspace
+dev/
+
 # Temporary downloads and test artifacts
 tmp/
 *.zip
