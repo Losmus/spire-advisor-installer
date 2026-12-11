@@ -802,7 +802,7 @@ find_sha256_in_release_json() {
                     after_pos = pos + length(fname)
                     after = (after_pos <= length(line)) ? substr(line, after_pos, 1) : ""
                     ok_before = (before == "" || before ~ /[ \t`|*]/)
-                    ok_after = (after == "" || after ~ /[ \t`|]/)
+                    ok_after = (after == "" || after ~ /[ \t`|"]/)
                     if (ok_before && ok_after && match(line, /[0-9a-fA-F]{64}/)) {
                         print tolower(substr(line, RSTART, RLENGTH))
                         exit

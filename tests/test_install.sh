@@ -396,4 +396,28 @@ OUT_OK=$(
 printf '%s\n' "$OUT_OK" | grep -q "MSG:version_mismatch_confirmed"
 printf '%s\n' "$OUT_OK" | grep -q "PROCEEDED"
 
+echo "[Test 11] find_sha256_in_release_json accepts quoted manifest lines and rejects suffix matches..."
+SHA_HELPER="$TMP_ROOT/sha_helper.sh"
+sed -n '/^find_sha256_in_release_json()/,/^}/p' "$INSTALLER" > "$SHA_HELPER"
+SHA_JSON="$TMP_ROOT/sha_adv.json"
+cat > "$SHA_JSON" << 'EOF'
+{
+  "tag_name": "v1.9.0",
+  "assets": [
+    {"name": "SpireAdvisor-v1.9.0-STS2-v0.115.0.zip", "browser_download_url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.9.0/SpireAdvisor-v1.9.0-STS2-v0.115.0.zip"},
+    "535f0d13cb6ba81ae1c970c23f01cdf7ad34c0d748e78d99faf06423a000e9c9  SpireAdvisor-v1.9.0-STS2-v0.115.0.zip",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  SpireAdvisor-v1.9.0-STS2-v0.115.0.zip.bak"
+  ]
+}
+EOF
+FOUND_SHA=$(
+    # shellcheck source=/dev/null
+    . "$SHA_HELPER"
+    find_sha256_in_release_json "$SHA_JSON" "SpireAdvisor-v1.9.0-STS2-v0.115.0.zip"
+)
+if [ "$FOUND_SHA" != "535f0d13cb6ba81ae1c970c23f01cdf7ad34c0d748e78d99faf06423a000e9c9" ]; then
+    echo "ASSERTION FAILED: expected quoted manifest SHA-256, got '$FOUND_SHA'" >&2
+    exit 1
+fi
+
 echo "ALL SH SMOKE TESTS PASSED!"
