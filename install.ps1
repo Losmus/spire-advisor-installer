@@ -423,8 +423,8 @@ function Get-VerifiedChecksumsManifest {
         foreach ($m in $mirrors) {
             $jUrl = Format-DownloadUrl -url $CHECKSUMS_RAW_URL -mirror_prefix $m
             $sUrl = Format-DownloadUrl -url $CHECKSUMS_SIG_RAW_URL -mirror_prefix $m
-            Remove-Item -LiteralPath $jsonPath -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $sigPath -Force -ErrorAction SilentlyContinue
+            try { if ([System.IO.File]::Exists($jsonPath)) { [System.IO.File]::Delete($jsonPath) } } catch {}
+            try { if ([System.IO.File]::Exists($sigPath)) { [System.IO.File]::Delete($sigPath) } } catch {}
             if (Invoke-RawFetchBytes -url $jUrl -dest_path $jsonPath -timeout_sec 8 -max_bytes 1048576) {
                 $anyJsonFetched = $true
                 if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8 -max_bytes 4096) {
@@ -446,9 +446,11 @@ function Get-VerifiedChecksumsManifest {
         }
         return $null
     } finally {
-        if (Test-Path -LiteralPath $tmpDir) {
-            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        try {
+            if ([System.IO.Directory]::Exists($tmpDir)) {
+                [System.IO.Directory]::Delete($tmpDir, $true)
+            }
+        } catch {}
     }
 }
 
@@ -1413,7 +1415,9 @@ try {
     }
     Write-Host "    $(T 'next_step')"
 } finally {
-    if (Test-Path -LiteralPath $workDir) {
-        Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    try {
+        if ([System.IO.Directory]::Exists($workDir)) {
+            [System.IO.Directory]::Delete($workDir, $true)
+        }
+    } catch {}
 }
