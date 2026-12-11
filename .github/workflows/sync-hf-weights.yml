@@ -10,6 +10,10 @@ on:
         required: false
         default: 'latest'
 
+concurrency:
+  group: sync-hf-weights
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -39,7 +43,7 @@ jobs:
 
       - name: Install huggingface_hub
         if: steps.check_token.outputs.has_token == 'true'
-        run: pip install --no-cache-dir huggingface_hub
+        run: pip install --no-cache-dir "huggingface_hub>=0.25,<1.0"
 
       - name: Sync .pt weights to Hugging Face
         if: steps.check_token.outputs.has_token == 'true'

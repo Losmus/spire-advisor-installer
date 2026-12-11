@@ -6,11 +6,36 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify local checksums.json signature
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $content = Get-Content -LiteralPath .\install.ps1 -Raw -Encoding UTF8
+          if ($content -notmatch '\$CHECKSUMS_PUBLIC_KEY_XML\s*=\s*"([^"]+)"') {
+            throw 'Unable to locate $CHECKSUMS_PUBLIC_KEY_XML in install.ps1'
+          }
+          $pubXml = $Matches[1]
+          $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+          try {
+            $rsa.FromXmlString($pubXml)
+            $data = [System.IO.File]::ReadAllBytes((Resolve-Path '.\checksums.json').Path)
+            $sig = [System.IO.File]::ReadAllBytes((Resolve-Path '.\checksums.json.sig').Path)
+            $oid = [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256')
+            if (-not $rsa.VerifyData($data, $oid, $sig)) {
+              throw 'checksums.json signature verification FAILED on Windows checkout (check .gitattributes LF/binary rules).'
+            }
+          } finally {
+            $rsa.Dispose()
+          }
+          Write-Host 'checksums.json signature verified successfully.'
       - name: Run Windows PowerShell 5.1 smoke tests
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File .\tests\test_install.ps1
@@ -24,5 +49,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax check install.sh
         run: sh -n ./install.sh && sh -n ./tests/test_install.sh
+      - name: ShellCheck install.sh and tests
+        if: runner.os == 'Linux'
+        run: shellcheck -S warning ./install.sh ./tests/test_install.sh
+      - name: Verify local checksums.json signature
+        run: |
+          tmp_pem=$(mktemp)
+          trap 'rm -f -- "$tmp_pem"' EXIT
+          awk '/^CHECKSUMS_PUBLIC_KEY_PEM="/{flag=1; sub(/^CHECKSUMS_PUBLIC_KEY_PEM="/,""); print; next} flag{if(/"$/){sub(/"$/,""); print; exit} print}' ./install.sh > "$tmp_pem"
+          openssl dgst -sha256 -verify "$tmp_pem" -signature ./checksums.json.sig ./checksums.json
       - name: Run POSIX sh smoke tests
         run: sh ./tests/test_install.sh

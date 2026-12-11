@@ -9,10 +9,41 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from huggingface_hub import HfApi
+from huggingface_hub import CommitOperationAdd, HfApi
 
 GITHUB_REPO = "YuuLuo/spirenet"
 HF_REPO = "Losmus/spirenet-sts2"
+CHECKSUMS_FILE = Path(__file__).resolve().parents[2] / "checksums.json"
+
+
+def load_manifest_checksums(repo: str, tag_name: str) -> dict[str, str]:
+    """Load authoritative SHA-256 digests from the local checksums.json manifest."""
+    if not CHECKSUMS_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(CHECKSUMS_FILE.read_text(encoding="utf-8"))
+        assets = (
+            data.get("repos", {})
+            .get(repo, {})
+            .get("releases", {})
+            .get(tag_name, {})
+            .get("assets", {})
+        )
+        return {
+            name: str(info.get("sha256", "")).lower()
+            for name, info in assets.items()
+            if name.endswith(".pt") and info.get("sha256")
+        }
+    except Exception:
+        return {}
+
+
+def extract_asset_digest(asset: dict) -> str:
+    """Extract normalized SHA-256 hex digest from a GitHub Release asset object."""
+    digest = str(asset.get("digest") or "").strip().lower()
+    if digest.startswith("sha256:"):
+        digest = digest[7:]
+    return digest if re.fullmatch(r"[0-9a-f]{64}", digest) else ""
 
 
 def fetch_json(url: str, headers: dict[str, str] | None = None) -> dict:
@@ -75,6 +106,7 @@ def main() -> int:
     release = fetch_json(api_url, gh_headers)
     tag_name = release["tag_name"]
     checksums = parse_checksums(release.get("body", ""))
+    manifest_checksums = load_manifest_checksums(GITHUB_REPO, tag_name)
     pt_assets = [a for a in release.get("assets", []) if a["name"].endswith(".pt")]
     if not pt_assets:
         print(f"No .pt assets found in {GITHUB_REPO} ({tag_name}).")
@@ -88,14 +120,18 @@ def main() -> int:
     }
 
     api = HfApi(token=hf_token)
-    synced = 0
+    operations: list[CommitOperationAdd] = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for asset in pt_assets:
             name = asset["name"]
-            expected = checksums.get(name, "")
+            expected = (
+                manifest_checksums.get(name)
+                or extract_asset_digest(asset)
+                or checksums.get(name, "")
+            )
             remote_hf_sha = hf_files.get(name, "")
-            if name in hf_files and (not expected or remote_hf_sha == expected):
+            if name in hf_files and expected and remote_hf_sha == expected:
                 print(f"[SKIP] {name} already up to date on {HF_REPO}.")
                 continue
 
@@ -106,19 +142,23 @@ def main() -> int:
             actual = sha256_file(dest)
             if expected and actual != expected:
                 raise RuntimeError(f"SHA-256 mismatch for {name}: expected {expected}, got {actual}")
+            if name in hf_files and remote_hf_sha and actual == remote_hf_sha:
+                print(f"[SKIP] {name} matches existing HF blob ({actual[:12]}...).")
+                dest.unlink(missing_ok=True)
+                continue
 
-            print(f"[UPLOAD] Uploading {name} to {HF_REPO}...")
-            api.upload_file(
-                path_or_fileobj=str(dest),
-                path_in_repo=name,
+            operations.append(CommitOperationAdd(path_in_repo=name, path_or_fileobj=str(dest)))
+
+        if operations:
+            print(f"[UPLOAD] Creating atomic commit with {len(operations)} file(s) on {HF_REPO}...")
+            api.create_commit(
                 repo_id=HF_REPO,
                 repo_type="model",
-                commit_message=f"sync: {name} from {GITHUB_REPO} {tag_name}",
+                operations=operations,
+                commit_message=f"sync: {len(operations)} weight(s) from {GITHUB_REPO} {tag_name}",
             )
-            dest.unlink(missing_ok=True)
-            synced += 1
 
-    print(f"Done. Synced {synced} file(s) for {tag_name}.")
+    print(f"Done. Synced {len(operations)} file(s) for {tag_name}.")
     return 0
 
 
