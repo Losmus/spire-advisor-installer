@@ -2,8 +2,8 @@
 # Offline smoke tests for install.sh (POSIX sh, no network calls).
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 INSTALLER="$REPO_ROOT/install.sh"
 
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/sa-sh-test-XXXXXX")
@@ -325,6 +325,7 @@ RB_MOD="$TMP_ROOT/rb_target_mod"
 mkdir -p -- "$RB_WORK/saved_models"
 printf 'saved-model' > "$RB_WORK/saved_models/IRONCLAD-rb.pt"
 printf '{"saved":1}' > "$RB_WORK/SpireAdvisor.config.json"
+# shellcheck disable=SC2034
 (
     WORK_DIR="$RB_WORK"
     TARGET_MOD="$RB_MOD"
@@ -357,6 +358,7 @@ VER_HELPER="$TMP_ROOT/ver_helper.sh"
 sed -n '/^check_game_version()/,/^}/p' "$INSTALLER" > "$VER_HELPER"
 
 # First choice empty (default 1) -> cancels (exit 0) without installing
+# shellcheck disable=SC2034
 OUT_C1=$(
     SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
     CALL_N=0
@@ -379,6 +381,7 @@ if printf '%s\n' "$OUT_C1" | grep -q "SHOULD_NOT_REACH"; then
 fi
 
 # First choice 2, second choice 1 -> cancels (exit 0) after risk warning
+# shellcheck disable=SC2034
 OUT_C2=$(
     SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
     CALL_N=0
@@ -401,6 +404,7 @@ if printf '%s\n' "$OUT_C2" | grep -q "SHOULD_NOT_REACH"; then
 fi
 
 # First choice 2, second choice 2 -> proceeds
+# shellcheck disable=SC2034
 OUT_OK=$(
     SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
     CALL_N=0

@@ -215,7 +215,7 @@ msg() {
             version_mismatch_risk) printf '[WARN] Risk warning: Installing an older Mod built for %s on game version %s may cause the Mod to fail to load, errors, crashes, save issues, or inaccurate advice.\n' "${2:-}" "${3:-}" ;;
             version_mismatch_opt_confirm) printf '  [2] Confirm install\n' ;;
             version_mismatch_confirm_prompt) printf 'Confirm again [1-2, default 1]: ' ;;
-            version_mismatch_cancelled) printf '[OK] Installation cancelled without changes. Please check the original author'\''s update announcements.\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_cancelled) printf '[OK] Installation cancelled without changes. Please check the original author'\''s update announcements.\n' ;;
             version_mismatch_confirmed) printf '[WARN] User confirmed installing older Mod version despite mismatch (Game: %s, Mod expects: %s).\n' "${2:-}" "${3:-}" ;;
         esac
     fi
@@ -256,6 +256,7 @@ normalize_user_path() {
     raw="$1"
     trimmed=$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/\\ / /g' -e 's:/*$::')
     case "$trimmed" in
+        # shellcheck disable=SC2088
         "~/"*) trimmed="$HOME/${trimmed#~/}" ;;
     esac
     printf '%s' "$trimmed"
@@ -317,8 +318,8 @@ same_dir_path() {
     dir_b="$2"
     [ "${dir_a%/}" = "${dir_b%/}" ] && return 0
     [ -d "$dir_a" ] && [ -d "$dir_b" ] || return 1
-    real_a=$(CDPATH= cd -P -- "$dir_a" 2>/dev/null && pwd -P) || return 1
-    real_b=$(CDPATH= cd -P -- "$dir_b" 2>/dev/null && pwd -P) || return 1
+    real_a=$(CDPATH='' cd -P -- "$dir_a" 2>/dev/null && pwd -P) || return 1
+    real_b=$(CDPATH='' cd -P -- "$dir_b" 2>/dev/null && pwd -P) || return 1
     [ "$real_a" = "$real_b" ] && return 0
     low_a=$(printf '%s' "$real_a" | tr '[:upper:]' '[:lower:]')
     low_b=$(printf '%s' "$real_b" | tr '[:upper:]' '[:lower:]')
@@ -530,6 +531,7 @@ if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
     USER_CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}"
     USER_CACHE_DIR="$USER_CACHE_ROOT/spire-advisor"
     if [ ! -L "$USER_CACHE_ROOT" ] && [ ! -L "$USER_CACHE_DIR" ]; then
+        # shellcheck disable=SC3067
         if (umask 077 && mkdir -p -- "$USER_CACHE_DIR") 2>/dev/null && [ -d "$USER_CACHE_DIR" ] && [ -O "$USER_CACHE_DIR" ]; then
             CACHE_DIR="$USER_CACHE_DIR"
         fi
