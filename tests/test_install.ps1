@@ -354,6 +354,24 @@ try {
     }
     Assert-True (Test-Path -LiteralPath (Join-Path $bracketModels "IRONCLAD-test.pt")) "Same-dir move via .. must preserve .pt files"
 
+    # Test 13: Locked DLL fails safely without destroying SpireAdvisor.config.json
+    Write-Host "[Test 13] Locked DLL rejection preserves config..."
+    $lockCfgPath = Join-Path $bracketGame "mods\SpireAdvisor\SpireAdvisor.config.json"
+    [System.IO.File]::WriteAllText($lockCfgPath, '{"keep_me":true}')
+    $lockDllPath = Join-Path $bracketGame "mods\SpireAdvisor\SpireAdvisor.dll"
+    $lockStream = [System.IO.File]::Open($lockDllPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    $lockFailed = $false
+    try {
+        & $installer -gamedir $bracketGame -modelsdir $bracketModels -localadvisorzip $advZip -roles none -force -lang en -yes
+    } catch {
+        $lockFailed = $true
+    } finally {
+        $lockStream.Dispose()
+    }
+    Assert-True $lockFailed "Force reinstall must fail when SpireAdvisor.dll is locked"
+    Assert-True (Test-Path -LiteralPath $lockCfgPath) "SpireAdvisor.config.json must survive locked DLL error"
+    Assert-True ((Get-Content -LiteralPath $lockCfgPath -Raw) -match 'keep_me') "SpireAdvisor.config.json content must remain intact"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

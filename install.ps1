@@ -705,10 +705,37 @@ function Confirm-PurgeData {
     return ($ans -eq "y" -or $ans -eq "yes")
 }
 
+function Assert-ModNotInUse {
+    param([string]$mod_dir)
+    try {
+        $proc = Get-Process -Name "SlayTheSpire2" -ErrorAction SilentlyContinue
+        if ($proc) {
+            throw "Slay the Spire 2 is currently running (PID: $(($proc | ForEach-Object { $_.Id }) -join ', ')). Please close the game before modifying SpireAdvisor."
+        }
+    } catch [System.Management.Automation.RuntimeException] {
+        throw
+    } catch {}
+
+    if ($mod_dir) {
+        $dllPath = Join-Path $mod_dir "SpireAdvisor.dll"
+        if (Test-Path -LiteralPath $dllPath) {
+            $fs = $null
+            try {
+                $fs = [System.IO.File]::Open($dllPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            } catch {
+                throw "SpireAdvisor.dll is currently locked by another process ($dllPath). Please close Slay the Spire 2 and any running advisor server, then try again."
+            } finally {
+                if ($fs) { $fs.Dispose() }
+            }
+        }
+    }
+}
+
 function Invoke-Uninstall {
     param([string]$game_root, [string]$target_models_dir, [switch]$purge)
     $modTarget = Join-Path $game_root "mods\SpireAdvisor"
     if (Test-Path -LiteralPath $modTarget) {
+        Assert-ModNotInUse -mod_dir $modTarget
         Remove-ItemWithHint -path $modTarget -recurse
         Write-Ok "Removed mod directory: $modTarget"
     } else {
@@ -819,42 +846,52 @@ function Install-ModFromZip {
     if (-not (Test-Path -LiteralPath $modsRoot)) { New-Item -ItemType Directory -Force -Path $modsRoot | Out-Null }
     $targetModDir = Join-Path $modsRoot "SpireAdvisor"
 
-    $backupDir = Join-Path $work_dir "mod_backup"
-    New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-    $savedCfg = $null
-    $savedModels = $null
+    Assert-ModNotInUse -mod_dir $targetModDir
+
+    $txId = [guid]::NewGuid().ToString("N").Substring(0, 8)
+    $stagingDir = Join-Path $modsRoot ("SpireAdvisor.staging_" + $txId)
+    $oldDir = Join-Path $modsRoot ("SpireAdvisor.old_" + $txId)
+    $preservedCfg = $false
+    $preservedModels = $false
 
     try {
+        Copy-Item -LiteralPath $sourceModDir -Destination $stagingDir -Recurse -Force
+
         if (Test-Path -LiteralPath $targetModDir) {
             $cfgPath = Join-Path $targetModDir "SpireAdvisor.config.json"
             if (Test-Path -LiteralPath $cfgPath) {
-                $savedCfg = Join-Path $backupDir "SpireAdvisor.config.json"
-                Copy-Item -LiteralPath $cfgPath -Destination $savedCfg -Force
+                Copy-Item -LiteralPath $cfgPath -Destination (Join-Path $stagingDir "SpireAdvisor.config.json") -Force
+                $preservedCfg = $true
             }
-            $localModels = Join-Path $targetModDir "models"
-            if (Test-Path -LiteralPath $localModels) {
-                $savedModels = Join-Path $backupDir "models"
-                Move-Item -LiteralPath $localModels -Destination $savedModels -Force
-            }
-            Remove-Item -LiteralPath $targetModDir -Recurse -Force
+            # Atomic rename: fails immediately without touching live files if any DLL/file is locked.
+            Move-Item -LiteralPath $targetModDir -Destination $oldDir -Force
         }
 
-        Copy-Item -LiteralPath $sourceModDir -Destination $targetModDir -Recurse -Force
+        Move-Item -LiteralPath $stagingDir -Destination $targetModDir -Force
 
-        if ($savedCfg -and (Test-Path -LiteralPath $savedCfg)) {
-            Copy-Item -LiteralPath $savedCfg -Destination (Join-Path $targetModDir "SpireAdvisor.config.json") -Force
+        if (Test-Path -LiteralPath $oldDir) {
+            $oldModels = Join-Path $oldDir "models"
+            if (Test-Path -LiteralPath $oldModels) {
+                $destLocalModels = Join-Path $targetModDir "models"
+                if (Test-Path -LiteralPath $destLocalModels) { Remove-Item -LiteralPath $destLocalModels -Recurse -Force }
+                Move-Item -LiteralPath $oldModels -Destination $destLocalModels -Force
+                $preservedModels = $true
+            }
+            Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        if ($preservedCfg) {
             Write-Ok "Preserved existing SpireAdvisor.config.json"
         }
-        if ($savedModels -and (Test-Path -LiteralPath $savedModels)) {
-            $destLocalModels = Join-Path $targetModDir "models"
-            if (Test-Path -LiteralPath $destLocalModels) { Remove-Item -LiteralPath $destLocalModels -Recurse -Force }
-            Move-Item -LiteralPath $savedModels -Destination $destLocalModels -Force
+        if ($preservedModels) {
             Write-Ok "Preserved existing mod-local models/ directory"
         }
     } catch {
-        if ($savedModels -and (Test-Path -LiteralPath $savedModels)) {
-            New-Item -ItemType Directory -Force -Path $targetModDir | Out-Null
-            Move-Item -LiteralPath $savedModels -Destination (Join-Path $targetModDir "models") -Force
+        if ((Test-Path -LiteralPath $oldDir) -and (-not (Test-Path -LiteralPath $targetModDir))) {
+            try { Move-Item -LiteralPath $oldDir -Destination $targetModDir -Force } catch {}
+        }
+        if (Test-Path -LiteralPath $stagingDir) {
+            Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         throw
     }
@@ -1195,6 +1232,7 @@ if ($force -or (-not $modOk)) {
     $modDirCheck = Join-Path $resolvedGameDir "mods\SpireAdvisor"
     $checkTarget = if (Test-Path -LiteralPath $modDirCheck) { $modDirCheck } else { Join-Path $resolvedGameDir "mods" }
     Assert-DirectoryWritable -target_path $checkTarget -hint (T "hint_gamedir_perm")
+    Assert-ModNotInUse -mod_dir $modDirCheck
 }
 if ((-not ($normalizedRoles -contains "none")) -and ($force -or (-not $weightsOk))) {
     Assert-DirectoryWritable -target_path $resolvedModelsDir -hint (T "hint_modelsdir_perm")
