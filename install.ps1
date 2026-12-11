@@ -46,10 +46,30 @@ $BUILTIN_MIRRORS = @(
     "https://ghproxy.net/"
 )
 
-$HF_WEIGHTS_MIRRORS = @(
-    "https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main",
-    "https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
-)
+function Test-IsMainlandChinaUser {
+    try {
+        if ((Get-Culture).Name -ieq "zh-CN") { return $true }
+    } catch {}
+    try {
+        if ([System.Globalization.CultureInfo]::InstalledUICulture.Name -ieq "zh-CN") { return $true }
+    } catch {}
+    try {
+        if ([System.Globalization.RegionInfo]::CurrentRegion.TwoLetterISORegionName -ieq "CN") { return $true }
+    } catch {}
+    return $false
+}
+
+$HF_WEIGHTS_MIRRORS = if (Test-IsMainlandChinaUser) {
+    @(
+        "https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main",
+        "https://huggingface.co/Losmus/spirenet-sts2/resolve/main"
+    )
+} else {
+    @(
+        "https://huggingface.co/Losmus/spirenet-sts2/resolve/main",
+        "https://hf-mirror.com/Losmus/spirenet-sts2/resolve/main"
+    )
+}
 
 $CHECKSUMS_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json"
 $CHECKSUMS_SIG_RAW_URL = "https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/checksums.json.sig"
