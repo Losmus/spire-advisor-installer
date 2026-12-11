@@ -143,7 +143,17 @@ $MSG = @{
         partial_menu_1         = "  [1] \u4fee\u590d / \u66f4\u65b0\u5230\u6700\u65b0\u7248\u672c\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\uff09"
         partial_menu_2         = "  [2] \u5378\u8f7d SpireAdvisor"
         partial_menu_3         = "  [3] \u53d6\u6d88\u5e76\u9000\u51fa"
-        partial_menu_prompt    = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
+        partial_menu_prompt             = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
+        version_unknown_skip            = "\u65e0\u6cd5\u4ece Mod \u5305\u540d\u8bc6\u522b\u76ee\u6807\u6e38\u620f\u7248\u672c\uff0c\u5df2\u8df3\u8fc7\u81ea\u52a8\u7248\u672c\u6821\u9a8c\u3002"
+        version_mismatch_title          = "\u6e38\u620f\u7248\u672c\u4e0e\u5f53\u524d Mod \u4e0d\u4e00\u81f4\uff08\u5f53\u524d\u6e38\u620f: {0}\uff0cMod \u9002\u914d: {1}\uff09\u3002\u8bf7\u5173\u6ce8\u539f\u4f5c\u8005\u66f4\u65b0\u516c\u544a\u3002"
+        version_mismatch_opt_cancel     = "  [1] \u53d6\u6d88\u5b89\u88c5\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\uff09"
+        version_mismatch_opt_anyway     = "  [2] \u4ecd\u8981\u5b89\u88c5\u65e7\u7248\u672c\uff08\u4e0d\u63a8\u8350\uff09"
+        version_mismatch_prompt         = "\u8bf7\u8f93\u5165\u9009\u9879 [1-2\uff0c\u9ed8\u8ba4 1]"
+        version_mismatch_risk           = "\u98ce\u9669\u63d0\u793a\uff1a\u5728\u6e38\u620f\u7248\u672c {0} \u4e0a\u5f3a\u884c\u5b89\u88c5\u9002\u914d {1} \u7684\u65e7\u7248\u672c Mod\uff0c\u53ef\u80fd\u5bfc\u81f4 Mod \u65e0\u6cd5\u52a0\u8f7d\u3001\u6e38\u620f\u62a5\u9519\u3001\u95ea\u9000\u3001\u5b58\u6863\u5f02\u5e38\u6216\u5efa\u8bae\u5931\u51c6\u7b49\u98ce\u9669\u3002"
+        version_mismatch_opt_confirm    = "  [2] \u786e\u5b9a\u5b89\u88c5"
+        version_mismatch_confirm_prompt = "\u8bf7\u518d\u6b21\u786e\u8ba4 [1-2\uff0c\u9ed8\u8ba4 1]"
+        version_mismatch_cancelled      = "\u5df2\u53d6\u6d88\u5b89\u88c5\uff0c\u672a\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u5173\u6ce8\u539f\u4f5c\u8005\u66f4\u65b0\u516c\u544a\u3002"
+        version_mismatch_confirmed      = "\u7528\u6237\u5df2\u4e8c\u6b21\u786e\u8ba4\u5f3a\u884c\u5b89\u88c5\u65e7\u7248\u672c Mod\uff08\u6e38\u620f: {0}\uff0cMod \u9002\u914d: {1}\uff09\u3002"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -194,7 +204,17 @@ $MSG = @{
         partial_menu_1         = "  [1] Repair / upgrade to latest version (recommended, press Enter)"
         partial_menu_2         = "  [2] Uninstall SpireAdvisor"
         partial_menu_3         = "  [3] Cancel and exit"
-        partial_menu_prompt    = "Choose an option [1-3, default 1]"
+        partial_menu_prompt             = "Choose an option [1-3, default 1]"
+        version_unknown_skip            = "Could not determine target game version from Mod archive name; skipping automatic version check."
+        version_mismatch_title          = "Game version mismatch (Game: {0}, Mod expects: {1}). Please check the original author's update announcements."
+        version_mismatch_opt_cancel     = "  [1] Cancel installation (recommended, press Enter)"
+        version_mismatch_opt_anyway     = "  [2] Install older version anyway (not recommended)"
+        version_mismatch_prompt         = "Choose an option [1-2, default 1]"
+        version_mismatch_risk           = "Risk warning: Installing an older Mod built for {1} on game version {0} may cause the Mod to fail to load, errors, crashes, save issues, or inaccurate advice."
+        version_mismatch_opt_confirm    = "  [2] Confirm install"
+        version_mismatch_confirm_prompt = "Confirm again [1-2, default 1]"
+        version_mismatch_cancelled      = "Installation cancelled without changes. Please check the original author's update announcements."
+        version_mismatch_confirmed      = "User confirmed installing older Mod version despite mismatch (Game: {0}, Mod expects: {1})."
     }
 }
 
@@ -630,7 +650,11 @@ function Assert-GameVersion {
     param([string]$game_root, [string]$expected_version)
     if ($skipversioncheck) {
         Write-Warn "Skipping game version check (-skipversioncheck)."
-        return
+        return $true
+    }
+    if (-not $expected_version) {
+        Write-Warn (T "version_unknown_skip")
+        return $true
     }
     $releaseInfoPath = Join-Path $game_root "release_info.json"
     if (-not (Test-Path -LiteralPath $releaseInfoPath)) {
@@ -638,9 +662,32 @@ function Assert-GameVersion {
     }
     $info = Get-Content -LiteralPath $releaseInfoPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($info.version -ne $expected_version) {
-        throw "Game version mismatch! Found '$($info.version)' in release_info.json, expected '$expected_version'. Use -skipversioncheck to force."
+        if ($yes) {
+            throw "Game version mismatch! Found '$($info.version)' in release_info.json, expected '$expected_version'. Please check the original author's update announcements (or use -skipversioncheck to force)."
+        }
+        Write-Host ""
+        Write-Warn (T "version_mismatch_title" @($info.version, $expected_version))
+        Write-Host (T "version_mismatch_opt_cancel")
+        Write-Host (T "version_mismatch_opt_anyway")
+        $firstChoice = (Read-Host (T "version_mismatch_prompt")).Trim()
+        if ($firstChoice -ne "2") {
+            Write-Ok (T "version_mismatch_cancelled")
+            return $false
+        }
+        Write-Host ""
+        Write-Warn (T "version_mismatch_risk" @($info.version, $expected_version))
+        Write-Host (T "version_mismatch_opt_cancel")
+        Write-Host (T "version_mismatch_opt_confirm")
+        $secondChoice = (Read-Host (T "version_mismatch_confirm_prompt")).Trim()
+        if ($secondChoice -ne "2") {
+            Write-Ok (T "version_mismatch_cancelled")
+            return $false
+        }
+        Write-Warn (T "version_mismatch_confirmed" @($info.version, $expected_version))
+        return $true
     }
     Write-Ok "Game version verified: $($info.version) (commit $($info.commit))"
+    return $true
 }
 
 function Test-ModUpToDate {
@@ -1136,7 +1183,7 @@ $normalizedRoles = @($roles | ForEach-Object { $_ -split ',' } | ForEach-Object 
 $advRelease = $null
 $advAsset = $null
 $targetModVersion = $null
-$expectedGameVer = "v0.114.0"
+$expectedGameVer = $null
 $checksumManifest = $null
 
 if ((-not $localadvisorzip) -or ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath))) {
@@ -1168,7 +1215,7 @@ if (-not $localadvisorzip) {
     }
 }
 
-Assert-GameVersion -game_root $resolvedGameDir -expected_version $expectedGameVer
+if (-not (Assert-GameVersion -game_root $resolvedGameDir -expected_version $expectedGameVer)) { return }
 
 if ((-not $modelsdir) -and (-not $yes) -and (-not ($normalizedRoles -contains "none"))) {
     $resolvedModelsDir = Resolve-ModelsDirInteractive -default_models_dir $resolvedModelsDir -game_root $resolvedGameDir

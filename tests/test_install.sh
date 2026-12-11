@@ -322,4 +322,78 @@ assert_exists "$RB_MOD/models/IRONCLAD-rb.pt"
 assert_exists "$RB_MOD/SpireAdvisor.config.json"
 assert_not_exists "$RB_WORK"
 
+echo "[Test 10] Version mismatch double confirmation & empty expected version..."
+VER_GAME="$TMP_ROOT/VerGame"
+mkdir -p -- "$VER_GAME"
+printf '{"version":"v0.115.0","commit":"newcommit"}' > "$VER_GAME/release_info.json"
+CUSTOM_ZIP="$TMP_ROOT/SpireAdvisor-custom.zip"
+cp -- "$ADV_ZIP" "$CUSTOM_ZIP"
+
+# Unversioned zip should succeed without hardcoded v0.114.0 failure
+sh "$INSTALLER" --game-dir "$VER_GAME" --models-dir "$MODELS_DIR" --local-advisor-zip "$CUSTOM_ZIP" --roles none --lang en --yes
+assert_exists "$VER_GAME/mods/SpireAdvisor/SpireAdvisor.dll"
+rm -rf -- "$VER_GAME/mods"
+
+# Verify check_game_version interactive flow directly
+VER_HELPER="$TMP_ROOT/ver_helper.sh"
+sed -n '/^check_game_version()/,/^}/p' "$INSTALLER" > "$VER_HELPER"
+
+# First choice empty (default 1) -> cancels (exit 0) without installing
+OUT_C1=$(
+    SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
+    CALL_N=0
+    msg() { echo "MSG:$1"; }
+    read_prompt() { CALL_N=$((CALL_N + 1)); REPLY=""; return 0; }
+    # shellcheck source=/dev/null
+    . "$VER_HELPER"
+    check_game_version "v0.114.0"
+    echo "SHOULD_NOT_REACH"
+)
+printf '%s\n' "$OUT_C1" | grep -q "MSG:version_mismatch_title"
+printf '%s\n' "$OUT_C1" | grep -q "MSG:version_mismatch_cancelled"
+if printf '%s\n' "$OUT_C1" | grep -q "MSG:version_mismatch_risk"; then
+    echo "ASSERTION FAILED: risk prompt must not appear when first prompt cancelled" >&2
+    exit 1
+fi
+if printf '%s\n' "$OUT_C1" | grep -q "SHOULD_NOT_REACH"; then
+    echo "ASSERTION FAILED: must exit on first cancel" >&2
+    exit 1
+fi
+
+# First choice 2, second choice 1 -> cancels (exit 0) after risk warning
+OUT_C2=$(
+    SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
+    CALL_N=0
+    msg() { echo "MSG:$1"; }
+    read_prompt() {
+        CALL_N=$((CALL_N + 1))
+        if [ "$CALL_N" -eq 1 ]; then REPLY="2"; else REPLY="1"; fi
+        return 0
+    }
+    # shellcheck source=/dev/null
+    . "$VER_HELPER"
+    check_game_version "v0.114.0"
+    echo "SHOULD_NOT_REACH"
+)
+printf '%s\n' "$OUT_C2" | grep -q "MSG:version_mismatch_risk"
+printf '%s\n' "$OUT_C2" | grep -q "MSG:version_mismatch_cancelled"
+if printf '%s\n' "$OUT_C2" | grep -q "SHOULD_NOT_REACH"; then
+    echo "ASSERTION FAILED: must exit on second cancel" >&2
+    exit 1
+fi
+
+# First choice 2, second choice 2 -> proceeds
+OUT_OK=$(
+    SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
+    CALL_N=0
+    msg() { echo "MSG:$1"; }
+    read_prompt() { REPLY="2"; return 0; }
+    # shellcheck source=/dev/null
+    . "$VER_HELPER"
+    check_game_version "v0.114.0"
+    echo "PROCEEDED"
+)
+printf '%s\n' "$OUT_OK" | grep -q "MSG:version_mismatch_confirmed"
+printf '%s\n' "$OUT_OK" | grep -q "PROCEEDED"
+
 echo "ALL SH SMOKE TESTS PASSED!"

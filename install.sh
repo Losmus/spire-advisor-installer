@@ -160,6 +160,16 @@ msg() {
             uninstall_models_done) printf '[OK] 已卸载 %s 个模型文件（目录: %s），游戏 Mod 已保留。\n' "${2:-}" "${3:-}" ;;
             offline_advisor_warn) printf '[WARN] 使用本地离线 Mod 压缩包（已跳过云端签名与 SHA-256 校验），请确保文件来自官方可信渠道: %s\n' "${2:-}" ;;
             offline_weights_warn) printf '[WARN] 使用本地离线权重路径（已跳过云端签名与 SHA-256 校验），请确保文件来自官方可信渠道: %s\n' "${2:-}" ;;
+            version_unknown_skip) printf '[WARN] 无法从 Mod 包名识别目标游戏版本，已跳过自动版本校验。\n' ;;
+            version_mismatch_title) printf '[WARN] 游戏版本与当前 Mod 不一致（当前游戏: %s，Mod 适配: %s）。请关注原作者更新公告。\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_opt_cancel) printf '  [1] 取消安装（推荐，直接按回车）\n' ;;
+            version_mismatch_opt_anyway) printf '  [2] 仍要安装旧版本（不推荐）\n' ;;
+            version_mismatch_prompt) printf '请输入选项 [1-2，默认 1]: ' ;;
+            version_mismatch_risk) printf '[WARN] 风险提示：在游戏版本 %s 上强行安装适配 %s 的旧版本 Mod，可能导致 Mod 无法加载、游戏报错、闪退、存档异常或建议失准等风险。\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_opt_confirm) printf '  [2] 确定安装\n' ;;
+            version_mismatch_confirm_prompt) printf '请再次确认 [1-2，默认 1]: ' ;;
+            version_mismatch_cancelled) printf '[OK] 已取消安装，未做任何改动。请关注原作者更新公告。\n' ;;
+            version_mismatch_confirmed) printf '[WARN] 用户已二次确认强行安装旧版本 Mod（游戏: %s，Mod 适配: %s）。\n' "${2:-}" "${3:-}" ;;
         esac
     else
         case "$key" in
@@ -197,6 +207,16 @@ msg() {
             uninstall_models_done) printf '[OK] Uninstalled %s model file(s) from %s (game mod kept).\n' "${2:-}" "${3:-}" ;;
             offline_advisor_warn) printf '[WARN] Using local offline mod archive (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: %s\n' "${2:-}" ;;
             offline_weights_warn) printf '[WARN] Using local offline weights path (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: %s\n' "${2:-}" ;;
+            version_unknown_skip) printf '[WARN] Could not determine target game version from Mod archive name; skipping automatic version check.\n' ;;
+            version_mismatch_title) printf '[WARN] Game version mismatch (Game: %s, Mod expects: %s). Please check the original author'\''s update announcements.\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_opt_cancel) printf '  [1] Cancel installation (recommended, press Enter)\n' ;;
+            version_mismatch_opt_anyway) printf '  [2] Install older version anyway (not recommended)\n' ;;
+            version_mismatch_prompt) printf 'Choose an option [1-2, default 1]: ' ;;
+            version_mismatch_risk) printf '[WARN] Risk warning: Installing an older Mod built for %s on game version %s may cause the Mod to fail to load, errors, crashes, save issues, or inaccurate advice.\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_opt_confirm) printf '  [2] Confirm install\n' ;;
+            version_mismatch_confirm_prompt) printf 'Confirm again [1-2, default 1]: ' ;;
+            version_mismatch_cancelled) printf '[OK] Installation cancelled without changes. Please check the original author'\''s update announcements.\n' "${2:-}" "${3:-}" ;;
+            version_mismatch_confirmed) printf '[WARN] User confirmed installing older Mod version despite mismatch (Game: %s, Mod expects: %s).\n' "${2:-}" "${3:-}" ;;
         esac
     fi
 }
@@ -886,13 +906,51 @@ check_game_version() {
         echo "[WARN] Skipping game version check."
         return
     fi
+    if [ -z "$expected" ]; then
+        msg version_unknown_skip
+        return
+    fi
     if [ ! -f "$RELEASE_INFO" ]; then
         echo "Error: missing $RELEASE_INFO" >&2
         exit 1
     fi
     if ! grep -Eq "\"version\"[[:space:]]*:[[:space:]]*\"$expected\"" "$RELEASE_INFO"; then
-        echo "Error: game version mismatch in $RELEASE_INFO (expected $expected)" >&2
-        exit 1
+        actual_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$RELEASE_INFO" | head -n1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+        [ -n "$actual_ver" ] || actual_ver="unknown"
+        if [ "$YES" -eq 1 ]; then
+            echo "Error: game version mismatch in $RELEASE_INFO (found $actual_ver, expected $expected). Please check the original author's update announcements (or use --skip-version-check to force)." >&2
+            exit 1
+        fi
+        printf '\n'
+        msg version_mismatch_title "$actual_ver" "$expected"
+        msg version_mismatch_opt_cancel
+        msg version_mismatch_opt_anyway
+        msg version_mismatch_prompt
+        if ! read_prompt; then
+            msg version_mismatch_cancelled
+            exit 0
+        fi
+        first_choice=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+        if [ "$first_choice" != "2" ]; then
+            msg version_mismatch_cancelled
+            exit 0
+        fi
+        printf '\n'
+        msg version_mismatch_risk "$actual_ver" "$expected"
+        msg version_mismatch_opt_cancel
+        msg version_mismatch_opt_confirm
+        msg version_mismatch_confirm_prompt
+        if ! read_prompt; then
+            msg version_mismatch_cancelled
+            exit 0
+        fi
+        second_choice=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+        if [ "$second_choice" != "2" ]; then
+            msg version_mismatch_cancelled
+            exit 0
+        fi
+        msg version_mismatch_confirmed "$actual_ver" "$expected"
+        return
     fi
     echo "[OK] Game version verified: $expected"
 }
@@ -972,7 +1030,7 @@ validate_roles_list "$ROLES"
 
 # Resolve SpireAdvisor release info
 ADVISOR_ZIP="$LOCAL_ADVISOR_ZIP"
-EXPECTED_VER="v0.114.0"
+EXPECTED_VER=""
 TARGET_MOD_VER=""
 ADV_URL=""
 ADV_NAME=""
@@ -1007,7 +1065,6 @@ if [ -z "$ADVISOR_ZIP" ]; then
     validate_safe_asset_name "$ADV_NAME"
     TARGET_MOD_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/SpireAdvisor-v\([^-]*\)-STS2-.*/\1/p')
     EXPECTED_VER=$(printf '%s' "$ADV_NAME" | sed -n 's/.*STS2-\(v[0-9.]*\)\.zip/\1/p')
-    [ -n "$EXPECTED_VER" ] || EXPECTED_VER="v0.114.0"
     ADV_SHA=$(find_sha256_in_release_json "$ADV_JSON" "$ADV_NAME")
     ADVISOR_ZIP="$CACHE_DIR/$ADV_NAME"
 else

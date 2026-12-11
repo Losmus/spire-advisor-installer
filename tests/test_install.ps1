@@ -372,6 +372,59 @@ try {
     Assert-True (Test-Path -LiteralPath $lockCfgPath) "SpireAdvisor.config.json must survive locked DLL error"
     Assert-True ((Get-Content -LiteralPath $lockCfgPath -Raw) -match 'keep_me') "SpireAdvisor.config.json content must remain intact"
 
+    # Test 14: Version mismatch double-confirmation & no hardcoded v0.114.0 fallback
+    Write-Host "[Test 14] Version mismatch double confirmation & empty expected version..."
+    $assertVerAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-GameVersion' }, $false)
+    Assert-True ($null -ne $assertVerAst) "Found Assert-GameVersion AST"
+    $runAssertVer = {
+        param([string]$expectedVer, [string[]]$inputs)
+        & {
+            $ErrorActionPreference = "Stop"
+            $skipversioncheck = $false
+            $yes = $false
+            $script:verEvents = @()
+            function T($k, $a = @()) { return $k }
+            function Write-Ok($m) { $script:verEvents += "OK:$m" }
+            function Write-Warn($m) { $script:verEvents += "WARN:$m" }
+            function Write-Host($m) { $script:verEvents += "HOST:$m" }
+            function Read-Host($prompt) {
+                $script:verEvents += "PROMPT:$prompt"
+                $val = if ($script:readIdx -lt $inputs.Count) { $inputs[$script:readIdx] } else { "" }
+                $script:readIdx++
+                return $val
+            }
+            $script:readIdx = 0
+            Invoke-Expression $assertVerAst.Extent.Text
+            $ok = Assert-GameVersion -game_root $gameDir -expected_version $expectedVer
+            return [pscustomobject]@{ Ok = $ok; Events = $script:verEvents }
+        }
+    }
+    Set-Content -Path (Join-Path $gameDir "release_info.json") -Value '{"version":"v0.115.0","commit":"newcommit"}'
+    $rSkip = & $runAssertVer $null @()
+    Assert-True $rSkip.Ok "Empty expected version skips auto check"
+    Assert-True (($rSkip.Events -join "`n") -match 'WARN:version_unknown_skip') "Empty expected version emits warning"
+
+    $rCancel1 = & $runAssertVer "v0.114.0" @("")
+    Assert-True (-not $rCancel1.Ok) "Default Enter on first prompt cancels installation"
+    Assert-True (($rCancel1.Events -join "`n") -match 'WARN:version_mismatch_title') "First mismatch prompt shows mismatch warning"
+    Assert-True (($rCancel1.Events -join "`n") -notmatch 'WARN:version_mismatch_risk') "Cancelling first prompt does not show risk confirmation"
+
+    $rCancel2 = & $runAssertVer "v0.114.0" @("2", "1")
+    Assert-True (-not $rCancel2.Ok) "Choosing 2 then 1 cancels installation"
+    Assert-True (($rCancel2.Events -join "`n") -match 'WARN:version_mismatch_risk') "Choosing 2 shows risk warning before second confirmation"
+
+    $rConfirm = & $runAssertVer "v0.114.0" @("2", "2")
+    Assert-True $rConfirm.Ok "Choosing 2 then 2 proceeds with installation"
+    Assert-True (($rConfirm.Events -join "`n") -match 'WARN:version_mismatch_confirmed') "Confirmed override logs warning"
+
+    $customZip = Join-Path $tmpRoot "SpireAdvisor-custom.zip"
+    Copy-Item -LiteralPath $advZip -Destination $customZip
+    $customGame = Join-Path $tmpRoot "CustomVerGame"
+    New-Item -ItemType Directory -Force -Path $customGame | Out-Null
+    Set-Content -Path (Join-Path $customGame "release_info.json") -Value '{"version":"v0.115.0","commit":"newcommit"}'
+    & $installer -gamedir $customGame -modelsdir $modelsDir -localadvisorzip $customZip -roles none -lang en -yes
+    Assert-True (Test-Path -LiteralPath (Join-Path $customGame "mods\SpireAdvisor\SpireAdvisor.dll")) "Unversioned zip installs on v0.115.0 without hardcoded v0.114.0 check"
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {
