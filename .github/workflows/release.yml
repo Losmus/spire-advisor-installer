@@ -1,0 +1,54 @@
+name: Build and Publish Installer Releases
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validate install.sh syntax
+        run: sh -n install.sh
+
+      - name: Build localized zip bundles
+        run: |
+          python .github/scripts/build_release_zips.py --out-dir dist > dist/manifest.tsv
+          cat dist/manifest.tsv
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "SpireAdvisor Installer $RELEASE_TAG" \
+              --generate-notes
+          fi
+
+          while IFS=$'\t' read -r filename label; do
+            [ -n "$filename" ] || continue
+            gh release upload "$RELEASE_TAG" "dist/${filename}#${label}" --clobber
+          done < dist/manifest.tsv
+
+          gh release upload "$RELEASE_TAG" dist/SHA256SUMS.txt --clobber

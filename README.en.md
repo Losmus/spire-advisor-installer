@@ -21,6 +21,17 @@ No need to clone this repository or upstream sources — it fetches official pre
 
 ## Quick Start
 
+### Recommended: Download a Release Zip (Best for desktop users & mobile sharing)
+
+Go to [GitHub Releases](https://github.com/Losmus/spire-advisor-installer/releases) and download the bundle matching your language, then **extract the entire archive**:
+
+- **Windows (English)**: `SpireAdvisor-Installer-Windows-English.zip` (includes `Install-or-Update.bat`, `Uninstall.bat`, `install.ps1`, `README.txt`)
+- **Windows (简体中文)**: `SpireAdvisor-Installer-Windows-简体中文.zip`
+- **macOS / Linux (English)**: `SpireAdvisor-Installer-macOS-Linux-English.zip`
+- **macOS / Linux (简体中文)**: `SpireAdvisor-Installer-macOS-Linux-简体中文.zip`
+
+After extracting on Windows, double-click `Install-or-Update.bat` — no separate script download required.
+
 ### Windows (`install.bat` or PowerShell)
 
 **Double-click `install.bat`**: Runs local `install.ps1` if present next to it; otherwise fetches `install.ps1` only from the official GitHub raw URL (no untrusted third-party proxy execution, and no unconditional UAC elevation).

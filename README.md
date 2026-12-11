@@ -21,6 +21,17 @@
 
 ## 快速使用
 
+### 推荐方式：从 Releases 下载独立压缩包（适合普通玩家 / 手机端转发）
+
+前往 [GitHub Releases](https://github.com/Losmus/spire-advisor-installer/releases) 选择对应语言压缩包下载并**完整解压**：
+
+- **Windows 简体中文版**：`SpireAdvisor-Installer-Windows-简体中文.zip`（内含 `安装或更新.bat`、`卸载.bat`、`install.ps1`、`使用说明.txt`）
+- **Windows English**：`SpireAdvisor-Installer-Windows-English.zip`
+- **macOS / Linux 简体中文版**：`SpireAdvisor-Installer-macOS-Linux-简体中文.zip`
+- **macOS / Linux English**：`SpireAdvisor-Installer-macOS-Linux-English.zip`
+
+解压后直接双击「`安装或更新.bat`」即可运行，无需单独拉取 `install.ps1`。
+
 ### Windows（双击 `install.bat` 或 PowerShell）
 
 **双击运行 `install.bat`**：若同目录存在 `install.ps1` 则直接本地调用，否则仅从官方 GitHub 源拉取 `install.ps1`（不使用第三方反代执行脚本，也不无条件请求管理员权限）。
