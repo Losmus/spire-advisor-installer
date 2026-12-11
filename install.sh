@@ -930,7 +930,7 @@ check_game_version() {
             msg version_mismatch_cancelled
             exit 0
         fi
-        first_choice=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+        first_choice=$(printf '%s' "$READ_INPUT" | tr -d '[:space:]')
         if [ "$first_choice" != "2" ]; then
             msg version_mismatch_cancelled
             exit 0
@@ -944,7 +944,7 @@ check_game_version() {
             msg version_mismatch_cancelled
             exit 0
         fi
-        second_choice=$(printf '%s' "$REPLY" | tr -d '[:space:]')
+        second_choice=$(printf '%s' "$READ_INPUT" | tr -d '[:space:]')
         if [ "$second_choice" != "2" ]; then
             msg version_mismatch_cancelled
             exit 0
@@ -1219,7 +1219,7 @@ extract_zip() {
     dest_dir="$2"
     use_python=0
     if command -v unzip >/dev/null 2>&1; then
-        bad_entry=$(unzip -Z -1 -- "$zip_file" | awk '
+        bad_entry=$(unzip -Z -1 -- "$zip_file" | LC_ALL=C awk '
             {
                 orig = $0
                 norm = $0
@@ -1231,12 +1231,12 @@ extract_zip() {
             echo "Error: unsafe zip entry path rejected (possible Zip Slip): '$bad_entry'" >&2
             exit 1
         fi
-        bad_link=$(unzip -Z -- "$zip_file" | awk '/^l/ { print; exit }')
+        bad_link=$(unzip -Z -- "$zip_file" | LC_ALL=C awk '/^l/ { print; exit }')
         if [ -n "$bad_link" ]; then
             echo "Error: unsafe symlink entry in zip rejected: '$bad_link'" >&2
             exit 1
         fi
-        has_backslash=$(unzip -Z -1 -- "$zip_file" | awk '/\\/ { print "1"; exit }')
+        has_backslash=$(unzip -Z -1 -- "$zip_file" | LC_ALL=C awk '/\\/ { print "1"; exit }')
         if [ -z "$has_backslash" ]; then
             unzip -q -- "$zip_file" -d "$dest_dir"
             return

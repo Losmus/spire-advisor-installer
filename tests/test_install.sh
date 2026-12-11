@@ -361,7 +361,7 @@ OUT_C1=$(
     SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
     CALL_N=0
     msg() { echo "MSG:$1"; }
-    read_prompt() { CALL_N=$((CALL_N + 1)); REPLY=""; return 0; }
+    read_prompt() { CALL_N=$((CALL_N + 1)); READ_INPUT=""; return 0; }
     # shellcheck source=/dev/null
     . "$VER_HELPER"
     check_game_version "v0.114.0"
@@ -385,7 +385,7 @@ OUT_C2=$(
     msg() { echo "MSG:$1"; }
     read_prompt() {
         CALL_N=$((CALL_N + 1))
-        if [ "$CALL_N" -eq 1 ]; then REPLY="2"; else REPLY="1"; fi
+        if [ "$CALL_N" -eq 1 ]; then READ_INPUT="2"; else READ_INPUT="1"; fi
         return 0
     }
     # shellcheck source=/dev/null
@@ -405,7 +405,7 @@ OUT_OK=$(
     SKIP_VERSION_CHECK=0; YES=0; RELEASE_INFO="$VER_GAME/release_info.json"
     CALL_N=0
     msg() { echo "MSG:$1"; }
-    read_prompt() { REPLY="2"; return 0; }
+    read_prompt() { READ_INPUT="2"; return 0; }
     # shellcheck source=/dev/null
     . "$VER_HELPER"
     check_game_version "v0.114.0"
