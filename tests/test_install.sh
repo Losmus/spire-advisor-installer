@@ -285,6 +285,24 @@ if (extract_zip "$EVIL_LINK_ZIP" "$TMP_ROOT/out_link") 2>/dev/null; then
     exit 1
 fi
 
+# Windows-style backslash separators must extract safely when normalized, while rejecting traversal
+WIN_BS_ZIP="$TMP_ROOT/win_bs.zip"
+EVIL_BS_ZIP="$TMP_ROOT/evil_bs.zip"
+python3 - "$WIN_BS_ZIP" "$EVIL_BS_ZIP" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as zf:
+    zf.writestr("pkg\\mod\\SpireAdvisor\\SpireAdvisor.dll", "ok-dll")
+with zipfile.ZipFile(sys.argv[2], "w") as zf:
+    zf.writestr("pkg\\..\\escape.txt", "evil")
+PY
+mkdir -p -- "$TMP_ROOT/out_win_bs"
+extract_zip "$WIN_BS_ZIP" "$TMP_ROOT/out_win_bs"
+assert_exists "$TMP_ROOT/out_win_bs/pkg/mod/SpireAdvisor/SpireAdvisor.dll"
+if (extract_zip "$EVIL_BS_ZIP" "$TMP_ROOT/out_evil_bs") 2>/dev/null; then
+    echo "ASSERTION FAILED: backslash traversal entry in zip must be rejected" >&2
+    exit 1
+fi
+
 echo "[Test 10] Canonical same-dir move protection & upgrade rollback..."
 SAME_DIR_SRC="$TMP_ROOT/SameDirTest/models"
 mkdir -p -- "$SAME_DIR_SRC"

@@ -1217,9 +1217,15 @@ fi
 extract_zip() {
     zip_file="$1"
     dest_dir="$2"
+    use_python=0
     if command -v unzip >/dev/null 2>&1; then
         bad_entry=$(unzip -Z -1 -- "$zip_file" | awk '
-            /^\/|^\\|^[A-Za-z]:|(^|\/)\.\.(\/|$)|\\/ { print; exit }
+            {
+                orig = $0
+                norm = $0
+                gsub(/\\/, "/", norm)
+                if (norm ~ /^\/|^[A-Za-z]:|(^|\/)\.\.(\/|$)/) { print orig; exit }
+            }
         ')
         if [ -n "$bad_entry" ]; then
             echo "Error: unsafe zip entry path rejected (possible Zip Slip): '$bad_entry'" >&2
@@ -1230,8 +1236,17 @@ extract_zip() {
             echo "Error: unsafe symlink entry in zip rejected: '$bad_link'" >&2
             exit 1
         fi
-        unzip -q -- "$zip_file" -d "$dest_dir"
-    elif command -v python3 >/dev/null 2>&1; then
+        has_backslash=$(unzip -Z -1 -- "$zip_file" | awk '/\\/ { print "1"; exit }')
+        if [ -z "$has_backslash" ]; then
+            unzip -q -- "$zip_file" -d "$dest_dir"
+            return
+        fi
+        use_python=1
+    else
+        use_python=1
+    fi
+
+    if [ "$use_python" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
         python3 - "$zip_file" "$dest_dir" <<'PY'
 import os, sys, zipfile
 zip_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
@@ -1258,7 +1273,7 @@ with zipfile.ZipFile(zip_path, "r") as zf:
                 dst.write(src.read())
 PY
     else
-        echo "Error: neither unzip nor python3 found to extract $zip_file." >&2
+        echo "Error: python3 is required to safely extract Windows-formatted zip archive $zip_file." >&2
         exit 1
     fi
 }
