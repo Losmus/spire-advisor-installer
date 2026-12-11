@@ -365,13 +365,23 @@ function Test-ChecksumsSignature {
 }
 
 function Invoke-RawFetchBytes {
-    param([string]$url, [string]$dest_path, [int]$timeout_sec = 8)
+    param([string]$url, [string]$dest_path, [int]$timeout_sec = 8, [long]$max_bytes = 1048576)
+    $prevProgress = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
     try {
         Invoke-WebRequest -Uri $url -OutFile $dest_path -TimeoutSec $timeout_sec -UseBasicParsing -ErrorAction Stop | Out-Null
-        return (Test-Path -LiteralPath $dest_path) -and ((Get-Item -LiteralPath $dest_path).Length -gt 0)
+        if (-not (Test-Path -LiteralPath $dest_path)) { return $false }
+        $len = (Get-Item -LiteralPath $dest_path).Length
+        if ($len -le 0 -or $len -gt $max_bytes) {
+            Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        return $true
     } catch {
         Remove-Item -LiteralPath $dest_path -Force -ErrorAction SilentlyContinue
         return $false
+    } finally {
+        $ProgressPreference = $prevProgress
     }
 }
 
@@ -386,15 +396,18 @@ function Get-VerifiedChecksumsManifest {
         $jsonPath = Join-Path $tmpDir "checksums.json"
         $sigPath = Join-Path $tmpDir "checksums.json.sig"
         $mirrors = Get-CandidateMirrors -explicit_mirror $explicit_mirror
+        if ($explicit_mirror -and -not ($mirrors -contains "")) {
+            $mirrors = @($mirrors) + @("")
+        }
         $anyJsonFetched = $false
         foreach ($m in $mirrors) {
             $jUrl = Format-DownloadUrl -url $CHECKSUMS_RAW_URL -mirror_prefix $m
             $sUrl = Format-DownloadUrl -url $CHECKSUMS_SIG_RAW_URL -mirror_prefix $m
             Remove-Item -LiteralPath $jsonPath -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $sigPath -Force -ErrorAction SilentlyContinue
-            if (Invoke-RawFetchBytes -url $jUrl -dest_path $jsonPath -timeout_sec 8) {
+            if (Invoke-RawFetchBytes -url $jUrl -dest_path $jsonPath -timeout_sec 8 -max_bytes 1048576) {
                 $anyJsonFetched = $true
-                if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8) {
+                if (Invoke-RawFetchBytes -url $sUrl -dest_path $sigPath -timeout_sec 8 -max_bytes 4096) {
                     if (Test-ChecksumsSignature -json_path $jsonPath -sig_path $sigPath -pub_key_xml $CHECKSUMS_PUBLIC_KEY_XML) {
                         $rawJson = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8
                         $parsed = ($rawJson | ConvertFrom-Json)
@@ -485,9 +498,10 @@ function Find-Sha256InReleaseBody {
     param([string]$body, [string]$filename)
     if (-not $body -or -not $filename) { return $null }
     $escaped = [regex]::Escape($filename)
+    $namePattern = "(?:^|[\s``|\*])$escaped(?:$|[\s``|])"
     foreach ($line in ($body -split "`r?`n")) {
-        if ($line -match $escaped) {
-            if ($line -match '([0-9a-fA-F]{64})') {
+        if ($line -match $namePattern) {
+            if ($line -match '\b([0-9a-fA-F]{64})\b') {
                 return $Matches[1].ToLowerInvariant()
             }
         }
@@ -530,11 +544,15 @@ function Invoke-SingleDownload {
         return $false
     } else {
         Write-Host "    Downloading (Invoke-WebRequest): $final_url"
+        $prevProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
         try {
             Invoke-WebRequest -Uri $final_url -OutFile $dest_path -TimeoutSec 300 -UseBasicParsing
             return $true
         } catch {
             return $false
+        } finally {
+            $ProgressPreference = $prevProgress
         }
     }
 }

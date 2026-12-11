@@ -558,63 +558,61 @@ verify_checksums_sig() {
 fetch_verified_manifest() {
     out_json="$1"
     [ -n "$CHECKSUMS_PUBLIC_KEY_PEM" ] || return 1
-    command -v openssl >/dev/null 2>&1 || return 1
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "[WARN] openssl not found; skipping RSA signature verification for checksums.json." >&2
+        return 1
+    fi
 
     pub_pem="$WORK_DIR/checksums_pub.pem"
     printf '%s\n' "$CHECKSUMS_PUBLIC_KEY_PEM" > "$pub_pem"
     tmp_json="$WORK_DIR/manifest.json.tmp"
     tmp_sig="$WORK_DIR/manifest.sig.tmp"
     any_json=0
+    max_json_bytes=1048576
+    max_sig_bytes=4096
 
     if [ -n "$MIRROR" ]; then
-        j_url="${MIRROR%/}/$CHECKSUMS_RAW_URL"
-        s_url="${MIRROR%/}/$CHECKSUMS_SIG_RAW_URL"
+        manifest_sources="$MIRROR DIRECT"
+    else
+        manifest_sources="DIRECT $BUILTIN_MIRRORS"
+    fi
+
+    for m in $manifest_sources; do
+        if [ "$m" = "DIRECT" ]; then
+            j_url="$CHECKSUMS_RAW_URL"
+            s_url="$CHECKSUMS_SIG_RAW_URL"
+        else
+            j_url="${m%/}/$CHECKSUMS_RAW_URL"
+            s_url="${m%/}/$CHECKSUMS_SIG_RAW_URL"
+        fi
         rm -f -- "$tmp_json" "$tmp_sig"
-        if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_json" -- "$j_url" 2>/dev/null && [ -s "$tmp_json" ]; then
+        if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 --max-filesize "$max_json_bytes" -o "$tmp_json" -- "$j_url" 2>/dev/null && [ -s "$tmp_json" ]; then
+            j_size=$(wc -c < "$tmp_json" | tr -d '[:space:]')
+            if [ -z "$j_size" ] || [ "$j_size" -gt "$max_json_bytes" ]; then
+                rm -f -- "$tmp_json"
+                continue
+            fi
             any_json=1
-            if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_sig" -- "$s_url" 2>/dev/null && [ -s "$tmp_sig" ]; then
+            if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 --max-filesize "$max_sig_bytes" -o "$tmp_sig" -- "$s_url" 2>/dev/null && [ -s "$tmp_sig" ]; then
+                s_size=$(wc -c < "$tmp_sig" | tr -d '[:space:]')
+                if [ -z "$s_size" ] || [ "$s_size" -gt "$max_sig_bytes" ]; then
+                    rm -f -- "$tmp_sig"
+                    continue
+                fi
                 if verify_checksums_sig "$tmp_json" "$tmp_sig" "$pub_pem"; then
                     gen_at=$(awk '/^  "generated_at": "/ { s=$0; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); print s; exit }' "$tmp_json")
                     if [ -n "$gen_at" ] && [ "$(printf '%s\n%s\n' "$gen_at" "$MIN_MANIFEST_GENERATED_AT" | LC_ALL=C sort | head -n1)" = "$gen_at" ] && [ "$gen_at" != "$MIN_MANIFEST_GENERATED_AT" ]; then
-                        echo "[WARN] Stale checksums manifest (generated_at=$gen_at < $MIN_MANIFEST_GENERATED_AT) from $j_url." >&2
-                    else
-                        mv -f -- "$tmp_json" "$out_json"
-                        rm -f -- "$tmp_sig"
-                        return 0
+                        echo "[WARN] Stale checksums manifest (generated_at=$gen_at < $MIN_MANIFEST_GENERATED_AT) from $j_url; trying next source." >&2
+                        continue
                     fi
-                else
-                    echo "[WARN] Checksums signature verification failed from $j_url." >&2
+                    mv -f -- "$tmp_json" "$out_json"
+                    rm -f -- "$tmp_sig"
+                    return 0
                 fi
+                echo "[WARN] Checksums signature verification failed from $j_url; trying next source." >&2
             fi
         fi
-    else
-        for m in "DIRECT" $BUILTIN_MIRRORS; do
-            if [ "$m" = "DIRECT" ]; then
-                j_url="$CHECKSUMS_RAW_URL"
-                s_url="$CHECKSUMS_SIG_RAW_URL"
-            else
-                j_url="${m%/}/$CHECKSUMS_RAW_URL"
-                s_url="${m%/}/$CHECKSUMS_SIG_RAW_URL"
-            fi
-            rm -f -- "$tmp_json" "$tmp_sig"
-            if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_json" -- "$j_url" 2>/dev/null && [ -s "$tmp_json" ]; then
-                any_json=1
-                if curl -fsSL --proto '=https' --connect-timeout 8 --max-time 15 -o "$tmp_sig" -- "$s_url" 2>/dev/null && [ -s "$tmp_sig" ]; then
-                    if verify_checksums_sig "$tmp_json" "$tmp_sig" "$pub_pem"; then
-                        gen_at=$(awk '/^  "generated_at": "/ { s=$0; sub(/^[^"]*"[^"]*"[^"]*"/, "", s); sub(/".*/, "", s); print s; exit }' "$tmp_json")
-                        if [ -n "$gen_at" ] && [ "$(printf '%s\n%s\n' "$gen_at" "$MIN_MANIFEST_GENERATED_AT" | LC_ALL=C sort | head -n1)" = "$gen_at" ] && [ "$gen_at" != "$MIN_MANIFEST_GENERATED_AT" ]; then
-                            echo "[WARN] Stale checksums manifest (generated_at=$gen_at < $MIN_MANIFEST_GENERATED_AT) from $j_url; trying next source." >&2
-                            continue
-                        fi
-                        mv -f -- "$tmp_json" "$out_json"
-                        rm -f -- "$tmp_sig"
-                        return 0
-                    fi
-                    echo "[WARN] Checksums signature verification failed from $j_url; trying next source." >&2
-                fi
-            fi
-        done
-    fi
+    done
 
     rm -f -- "$tmp_json" "$tmp_sig"
     if [ "$any_json" -eq 1 ]; then
@@ -703,9 +701,17 @@ find_sha256_in_release_json() {
             n = split($0, lines, "\n")
             for (i = 1; i <= n; i++) {
                 line = lines[i]
-                if (index(line, fname) > 0 && match(line, /[0-9a-fA-F]{64}/)) {
-                    print tolower(substr(line, RSTART, RLENGTH))
-                    exit
+                pos = index(line, fname)
+                if (pos > 0) {
+                    before = (pos > 1) ? substr(line, pos - 1, 1) : ""
+                    after_pos = pos + length(fname)
+                    after = (after_pos <= length(line)) ? substr(line, after_pos, 1) : ""
+                    ok_before = (before == "" || before ~ /[ \t`|*]/)
+                    ok_after = (after == "" || after ~ /[ \t`|]/)
+                    if (ok_before && ok_after && match(line, /[0-9a-fA-F]{64}/)) {
+                        print tolower(substr(line, RSTART, RLENGTH))
+                        exit
+                    }
                 }
             }
         }
