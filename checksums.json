@@ -1,17 +1,9 @@
 {
-  "generated_at": "2026-12-09T15:57:42Z",
+  "generated_at": "2026-12-11T03:57:08Z",
   "repos": {
     "YuuLuo/spire-advisor": {
-      "latest": "v1.8.0",
+      "latest": "v1.9.0",
       "releases": {
-        "v1.7.1": {
-          "assets": {
-            "SpireAdvisor-v1.7.1-STS2-v0.114.0.zip": {
-              "sha256": "12ead21d7d966e1e93261480f897a5b5425d22e0474a05abe0030a03c4117f63",
-              "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.7.1/SpireAdvisor-v1.7.1-STS2-v0.114.0.zip"
-            }
-          }
-        },
         "v1.7.2": {
           "assets": {
             "FOOL-s44fr4-h15-v255133-ema.pt": {
@@ -45,6 +37,14 @@
             "SpireAdvisor-v1.8.0-STS2-v0.114.0.zip": {
               "sha256": "c6dcfa7fb4985b09f14fb635dc156ed46d46b3a5d18bb90c66b7eb9e996c1ead",
               "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.8.0/SpireAdvisor-v1.8.0-STS2-v0.114.0.zip"
+            }
+          }
+        },
+        "v1.9.0": {
+          "assets": {
+            "SpireAdvisor-v1.9.0-STS2-v0.115.0.zip": {
+              "sha256": "535f0d13cb6ba81ae1c970c23f01cdf7ad34c0d748e78d99faf06423a000e9c9",
+              "url": "https://github.com/YuuLuo/spire-advisor/releases/download/v1.9.0/SpireAdvisor-v1.9.0-STS2-v0.115.0.zip"
             }
           }
         }
