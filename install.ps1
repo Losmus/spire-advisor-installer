@@ -63,7 +63,10 @@ function Resolve-UiLang {
     param([string]$explicit_lang)
     if ($explicit_lang -eq "zh" -or $explicit_lang -eq "en") { return $explicit_lang }
     try {
-        if ((Get-UICulture).TwoLetterISOLanguageName -eq "zh") { return "zh" }
+        if ((Get-Culture).TwoLetterISOLanguageName -eq "zh") { return "zh" }
+    } catch {}
+    try {
+        if ([System.Globalization.CultureInfo]::InstalledUICulture.TwoLetterISOLanguageName -eq "zh") { return "zh" }
     } catch {}
     return "en"
 }
