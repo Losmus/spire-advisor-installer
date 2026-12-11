@@ -136,7 +136,14 @@ $MSG = @{
         models_not_found      = "\u672a\u5728 {0} \u627e\u5230\u53ef\u5378\u8f7d\u7684\u6a21\u578b\u6587\u4ef6\u3002"
         uninstall_models_done = "\u5df2\u5378\u8f7d {0} \u4e2a\u6a21\u578b\u6587\u4ef6\uff08\u76ee\u5f55: {1}\uff09\uff0c\u6e38\u620f Mod \u5df2\u4fdd\u7559\u3002"
         offline_advisor_warn  = "\u4f7f\u7528\u672c\u5730\u79bb\u7ebf Mod \u538b\u7f29\u5305\uff08\u5df2\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff09\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053: {0}"
-        offline_weights_warn  = "\u4f7f\u7528\u672c\u5730\u79bb\u7ebf\u6743\u91cd\u8def\u5f84\uff08\u5df2\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff09\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053: {0}"
+        offline_weights_warn   = "\u4f7f\u7528\u672c\u5730\u79bb\u7ebf\u6743\u91cd\u8def\u5f84\uff08\u5df2\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff09\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053: {0}"
+        uninstall_failed_hint  = "\u5220\u9664\u5931\u8d25: {0}\u3002\u8bf7\u5148\u5b8c\u5168\u9000\u51fa\u300a\u6740\u622e\u5c16\u58542\u300b\u53ca\u540e\u53f0 Python \u8fdb\u7a0b\uff0c\u5e76\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u91cd\u8bd5\u3002"
+        uninstall_purge_prompt = "\u662f\u5426\u540c\u65f6\u5220\u9664\u6a21\u578b\u6743\u91cd\u4e0e\u914d\u7f6e\uff1f[y/N]"
+        partial_detected       = "\u68c0\u6d4b\u5230\u672c\u5730\u5df2\u5b58\u5728 SpireAdvisor\uff08\u6587\u4ef6\u4e0d\u5b8c\u6574\u3001\u6743\u91cd\u7f3a\u5931\u6216\u6709\u65b0\u7248\u672c\uff09\uff1a"
+        partial_menu_1         = "  [1] \u4fee\u590d / \u66f4\u65b0\u5230\u6700\u65b0\u7248\u672c\uff08\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\uff09"
+        partial_menu_2         = "  [2] \u5378\u8f7d SpireAdvisor"
+        partial_menu_3         = "  [3] \u53d6\u6d88\u5e76\u9000\u51fa"
+        partial_menu_prompt    = "\u8bf7\u8f93\u5165\u9009\u9879 [1-3\uff0c\u9ed8\u8ba4 1]"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -180,7 +187,14 @@ $MSG = @{
         models_not_found      = "No model files found to uninstall in: {0}"
         uninstall_models_done = "Uninstalled {0} model file(s) from {1} (game mod kept)."
         offline_advisor_warn  = "Using local offline mod archive (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: {0}"
-        offline_weights_warn  = "Using local offline weights path (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: {0}"
+        offline_weights_warn   = "Using local offline weights path (cloud signature & SHA-256 verification skipped); ensure it comes from a trusted source: {0}"
+        uninstall_failed_hint  = "Failed to remove: {0}. Please close Slay the Spire 2 and any background Python process, then retry as Administrator."
+        uninstall_purge_prompt = "Also delete model weights and config? [y/N]"
+        partial_detected       = "Detected an existing SpireAdvisor install (incomplete files, missing weights, or update available):"
+        partial_menu_1         = "  [1] Repair / upgrade to latest version (recommended, press Enter)"
+        partial_menu_2         = "  [2] Uninstall SpireAdvisor"
+        partial_menu_3         = "  [3] Cancel and exit"
+        partial_menu_prompt    = "Choose an option [1-3, default 1]"
     }
 }
 
@@ -670,11 +684,32 @@ function Test-WeightsUpToDate {
     return $true
 }
 
+function Remove-ItemWithHint {
+    param([string]$path, [switch]$recurse)
+    try {
+        if ($recurse) {
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+        } else {
+            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        }
+    } catch {
+        throw "$(T 'uninstall_failed_hint' @($path)) ($($_.Exception.Message))"
+    }
+}
+
+function Confirm-PurgeData {
+    param([switch]$explicit_purge, [switch]$non_interactive)
+    if ($explicit_purge) { return $true }
+    if ($non_interactive) { return $false }
+    $ans = (Read-Host (T "uninstall_purge_prompt")).Trim().ToLowerInvariant()
+    return ($ans -eq "y" -or $ans -eq "yes")
+}
+
 function Invoke-Uninstall {
     param([string]$game_root, [string]$target_models_dir, [switch]$purge)
     $modTarget = Join-Path $game_root "mods\SpireAdvisor"
     if (Test-Path -LiteralPath $modTarget) {
-        Remove-Item -LiteralPath $modTarget -Recurse -Force
+        Remove-ItemWithHint -path $modTarget -recurse
         Write-Ok "Removed mod directory: $modTarget"
     } else {
         Write-Warn "Mod directory not found (already removed): $modTarget"
@@ -690,7 +725,7 @@ function Invoke-Uninstall {
 
         if ($isDefaultModelsTarget -and $defaultDataDir -and (Test-Path -LiteralPath $defaultDataDir)) {
             if ((Split-Path -Leaf $defaultDataDir) -ieq "SpireAdvisor") {
-                Remove-Item -LiteralPath $defaultDataDir -Recurse -Force
+                Remove-ItemWithHint -path $defaultDataDir -recurse
                 Write-Ok "Purged default data directory: $defaultDataDir"
             }
         }
@@ -699,12 +734,12 @@ function Invoke-Uninstall {
             if (-not $isDefaultModelsTarget) {
                 $removedCount = 0
                 foreach ($pt in @(Get-ChildItem -LiteralPath $target_models_dir -Filter "*.pt" -File -ErrorAction SilentlyContinue)) {
-                    Remove-Item -LiteralPath $pt.FullName -Force
+                    Remove-ItemWithHint -path $pt.FullName
                     $removedCount++
                 }
                 $cfgFile = Join-Path $target_models_dir "SpireAdvisor.config.json"
                 if (Test-Path -LiteralPath $cfgFile) {
-                    Remove-Item -LiteralPath $cfgFile -Force
+                    Remove-ItemWithHint -path $cfgFile
                     $removedCount++
                 }
                 $remaining = @(Get-ChildItem -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue)
@@ -1007,7 +1042,7 @@ function Invoke-UninstallModelsOnly {
         return
     }
     foreach ($f in $ptFiles) {
-        Remove-Item -LiteralPath $f.FullName -Force
+        Remove-ItemWithHint -path $f.FullName
     }
     $remaining = @(Get-ChildItem -LiteralPath $target_models_dir -Force -ErrorAction SilentlyContinue)
     if ($remaining.Count -eq 0) {
@@ -1126,7 +1161,32 @@ if ((-not $force) -and $modOk -and $weightsOk) {
             return
         }
         "4" { Invoke-UninstallModelsOnly -target_models_dir $resolvedModelsDir; return }
-        "5" { Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$purgedata; return }
+        "5" {
+            $doPurge = Confirm-PurgeData -explicit_purge:$purgedata -non_interactive:$yes
+            Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$doPurge
+            return
+        }
+        default { Write-Warn (T "menu_invalid"); return }
+    }
+}
+
+$existingModDir = Join-Path $resolvedGameDir "mods\SpireAdvisor"
+if ((-not $force) -and (-not $yes) -and (-not ($modOk -and $weightsOk)) -and (Test-Path -LiteralPath $existingModDir)) {
+    Write-Host ""
+    Write-Host (T "partial_detected") -ForegroundColor Yellow
+    Write-Host (T "partial_menu_1")
+    Write-Host (T "partial_menu_2")
+    Write-Host (T "partial_menu_3")
+    $pChoice = (Read-Host (T "partial_menu_prompt")).Trim()
+    if (-not $pChoice) { $pChoice = "1" }
+    switch ($pChoice) {
+        "1" { }
+        "2" {
+            $doPurge = Confirm-PurgeData -explicit_purge:$purgedata -non_interactive:$yes
+            Invoke-Uninstall -game_root $resolvedGameDir -target_models_dir $resolvedModelsDir -purge:$doPurge
+            return
+        }
+        "3" { Write-Ok (T "menu_keep"); return }
         default { Write-Warn (T "menu_invalid"); return }
     }
 }

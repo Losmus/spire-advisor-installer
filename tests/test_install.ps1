@@ -179,8 +179,9 @@ try {
     Set-Content -Path (Join-Path $srcModels "SILENT-test.pt") -Value "pt-data-2"
     $assertWritableAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-DirectoryWritable' }, $false)
     $moveFnAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Move-ModelsDirectory' }, $false)
+    $removeHintAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-ItemWithHint' }, $false)
     $uninstModelsAst = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-UninstallModelsOnly' }, $false)
-    Assert-True ($null -ne $moveFnAst -and $null -ne $uninstModelsAst) "Found Move-ModelsDirectory and Invoke-UninstallModelsOnly ASTs"
+    Assert-True ($null -ne $moveFnAst -and $null -ne $removeHintAst -and $null -ne $uninstModelsAst) "Found Move-ModelsDirectory, Remove-ItemWithHint, and Invoke-UninstallModelsOnly ASTs"
     & {
         $ErrorActionPreference = "Stop"
         function T($k, $a = @()) { return $k }
@@ -188,6 +189,7 @@ try {
         function Write-Warn($m) {}
         Invoke-Expression $assertWritableAst.Extent.Text
         Invoke-Expression $moveFnAst.Extent.Text
+        Invoke-Expression $removeHintAst.Extent.Text
         Invoke-Expression $uninstModelsAst.Extent.Text
         Move-ModelsDirectory -source_dir $srcModels -target_dir $dstModels
     }
@@ -200,6 +202,7 @@ try {
         function T($k, $a = @()) { return $k }
         function Write-Ok($m) {}
         function Write-Warn($m) {}
+        Invoke-Expression $removeHintAst.Extent.Text
         Invoke-Expression $uninstModelsAst.Extent.Text
         Invoke-UninstallModelsOnly -target_models_dir $dstModels
     }
