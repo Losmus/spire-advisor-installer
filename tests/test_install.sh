@@ -10,6 +10,12 @@ TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/sa-sh-test-XXXXXX")
 cleanup() { rm -rf -- "$TMP_ROOT"; }
 trap cleanup EXIT
 
+# Isolate HOME / XDG dirs so --purge-data never touches real user data
+export HOME="$TMP_ROOT/fake_home"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_CACHE_HOME="$HOME/.cache"
+mkdir -p -- "$HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+
 assert_exists() {
     [ -e "$1" ] || { echo "ASSERTION FAILED: expected $1 to exist" >&2; exit 1; }
 }
@@ -99,8 +105,19 @@ assert_not_exists "$GAME_DIR/mods/SpireAdvisor"
 assert_exists "$MODELS_DIR/IRONCLAD-test.pt"
 assert_exists "$OTHER_MOD/keep.txt"
 
+# Sentinel in default user data dir must survive custom --models-dir purge
+OS_NAME_T=$(uname -s 2>/dev/null || echo "")
+if [ "$OS_NAME_T" = "Darwin" ]; then
+    FAKE_DEFAULT_DATA="$HOME/Library/Application Support/SpireAdvisor"
+else
+    FAKE_DEFAULT_DATA="$XDG_DATA_HOME/SpireAdvisor"
+fi
+mkdir -p -- "$FAKE_DEFAULT_DATA/models"
+printf 'keep-default' > "$FAKE_DEFAULT_DATA/models/sentinel.pt"
+
 sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --purge-data --yes
 assert_not_exists "$APP_DATA"
+assert_exists "$FAKE_DEFAULT_DATA/models/sentinel.pt"
 
 echo "[Test 6] Pre-flight writability check..."
 printf '{"version":"v0.114.0","commit":"a7b9a9c0"}' > "$GAME_DIR/release_info.json"

@@ -410,14 +410,14 @@ do_uninstall() {
     fi
     if [ "$PURGE_DATA" -eq 1 ]; then
         DEFAULT_DATA_DIR=$(dirname -- "$DEFAULT_MODELS_DIR")
-        if [ -n "$DEFAULT_DATA_DIR" ] && [ -d "$DEFAULT_DATA_DIR" ] && [ "$(basename -- "$DEFAULT_DATA_DIR")" = "SpireAdvisor" ]; then
-            rm -rf -- "$DEFAULT_DATA_DIR"
-            echo "[OK] Purged $DEFAULT_DATA_DIR"
-        fi
-
         norm_target="${MODELS_DIR%/}"
         norm_default_models="${DEFAULT_MODELS_DIR%/}"
-        if [ -n "$norm_target" ] && [ "$norm_target" != "$norm_default_models" ] && [ -d "$norm_target" ]; then
+        if [ -z "$norm_target" ] || [ "$norm_target" = "$norm_default_models" ]; then
+            if [ -n "$DEFAULT_DATA_DIR" ] && [ -d "$DEFAULT_DATA_DIR" ] && [ "$(basename -- "$DEFAULT_DATA_DIR")" = "SpireAdvisor" ]; then
+                rm -rf -- "$DEFAULT_DATA_DIR"
+                echo "[OK] Purged $DEFAULT_DATA_DIR"
+            fi
+        elif [ -d "$norm_target" ]; then
             removed_count=0
             for f in "$norm_target"/*.pt; do
                 [ -f "$f" ] || continue
