@@ -43,17 +43,24 @@ Options:
 EOF
 }
 
+require_arg() {
+    if [ "$2" -lt 2 ]; then
+        echo "Error: missing value for $1" >&2
+        exit 2
+    fi
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --game-dir) GAME_DIR="$2"; shift 2 ;;
-        --models-dir) MODELS_DIR="$2"; MODELS_DIR_EXPLICIT=1; shift 2 ;;
-        --roles) ROLES="$2"; shift 2 ;;
-        --advisor-tag) ADVISOR_TAG="$2"; shift 2 ;;
-        --weights-tag) WEIGHTS_TAG="$2"; shift 2 ;;
-        --mirror) MIRROR="$2"; shift 2 ;;
-        --local-advisor-zip) LOCAL_ADVISOR_ZIP="$2"; shift 2 ;;
-        --local-weights) LOCAL_WEIGHTS_PATH="$2"; shift 2 ;;
-        --lang) LANG_OPT="$2"; shift 2 ;;
+        --game-dir) require_arg "$1" "$#"; GAME_DIR="$2"; shift 2 ;;
+        --models-dir) require_arg "$1" "$#"; MODELS_DIR="$2"; MODELS_DIR_EXPLICIT=1; shift 2 ;;
+        --roles) require_arg "$1" "$#"; ROLES="$2"; shift 2 ;;
+        --advisor-tag) require_arg "$1" "$#"; ADVISOR_TAG="$2"; shift 2 ;;
+        --weights-tag) require_arg "$1" "$#"; WEIGHTS_TAG="$2"; shift 2 ;;
+        --mirror) require_arg "$1" "$#"; MIRROR="$2"; shift 2 ;;
+        --local-advisor-zip) require_arg "$1" "$#"; LOCAL_ADVISOR_ZIP="$2"; shift 2 ;;
+        --local-weights) require_arg "$1" "$#"; LOCAL_WEIGHTS_PATH="$2"; shift 2 ;;
+        --lang) require_arg "$1" "$#"; LANG_OPT="$2"; shift 2 ;;
         --force) FORCE=1; shift 1 ;;
         --skip-version-check) SKIP_VERSION_CHECK=1; shift 1 ;;
         --uninstall) UNINSTALL=1; shift 1 ;;
@@ -735,6 +742,9 @@ try_single_download() {
         echo "[WARN] Refusing non-HTTPS download URL: $final_url" >&2
         return 1
     fi
+    if curl -fL -C - --proto '=https' --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" -- "$final_url"; then
+        return 0
+    fi
     rm -f -- "$dest"
     curl -fL --proto '=https' --connect-timeout 15 --retry 2 --retry-delay 2 -o "$dest" -- "$final_url"
 }
@@ -850,7 +860,16 @@ check_weights_up_to_date() {
             }
         }
     ' "$net_json" > "$pt_list" || true
-    [ -s "$pt_list" ] || return 1
+    if [ ! -s "$pt_list" ]; then
+        has_pt_asset=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*\.pt"' "$net_json" | head -n1 || true)
+        has_pack_asset=$(grep -Eo '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*STS2-[^"]*\.zip"' "$net_json" | head -n1 || true)
+        if [ -z "$has_pt_asset" ] && [ -n "$has_pack_asset" ]; then
+            for _pt in "$MODELS_DIR"/*.pt; do
+                [ -f "$_pt" ] && return 0
+            done
+        fi
+        return 1
+    fi
 
     if [ "$ROLES" = "all" ]; then
         while read -r sha fname; do
@@ -865,7 +884,7 @@ check_weights_up_to_date() {
         for role in $ROLES; do
             IFS="$OLD_IFS"
             PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
-            line=$(grep -E " ${PREFIX}-" "$pt_list" | head -n1 || true)
+            line=$(grep -Ei " ${PREFIX}-" "$pt_list" | head -n1 || true)
             [ -n "$line" ] || { IFS="$OLD_IFS"; return 1; }
             sha=$(printf '%s' "$line" | awk '{print $1}')
             fname=$(printf '%s' "$line" | awk '{print $2}')
@@ -1169,7 +1188,7 @@ if [ "$ROLES" != "none" ]; then
                 for role in $ROLES; do
                     IFS="$OLD_IFS"
                     PREFIX=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]' | tr -d ' ')
-                    PT_URL=$(grep -Eo "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
+                    PT_URL=$(grep -Eio "\"browser_download_url\"[[:space:]]*:[[:space:]]*\"[^\"]*/${PREFIX}-[^\"]*\.pt\"" "$NET_JSON" | head -n1 | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)
                     if [ -n "$PT_URL" ]; then
                         validate_trusted_download_url "$PT_URL"
                         PT_NAME=$(basename -- "$PT_URL")
@@ -1180,6 +1199,15 @@ if [ "$ROLES" != "none" ]; then
                             HF_URLS="$HF_URLS ${hf_base}/${PT_NAME}?download=true"
                         done
                         download_with_verify "$PT_URL" "$MODELS_DIR/$PT_NAME" "$PT_SHA" "$HF_URLS"
+                        # Clean up older weight files for the same role
+                        for old_pt in "$MODELS_DIR"/*.pt; do
+                            [ -f "$old_pt" ] || continue
+                            old_name=$(basename -- "$old_pt")
+                            if [ "$old_name" != "$PT_NAME" ] && printf '%s' "$old_name" | grep -Eiq "^${PREFIX}-.*\.pt$"; then
+                                rm -f -- "$old_pt"
+                                echo "[OK] Removed outdated weight file: $old_name"
+                            fi
+                        done
                     else
                         echo "[WARN] No .pt asset found for role: $role"
                     fi
@@ -1189,4 +1217,24 @@ if [ "$ROLES" != "none" ]; then
         fi
         echo "[OK] Weights installed to $MODELS_DIR"
     fi
+fi
+
+# Clean up stale cached release archives after successful install
+if [ -d "$CACHE_DIR" ]; then
+    KEEP_ADV_ZIP=""
+    [ -n "${ADV_NAME:-}" ] && KEEP_ADV_ZIP="$ADV_NAME"
+    KEEP_PACK_ZIP=""
+    [ -n "${PACK_NAME:-}" ] && KEEP_PACK_ZIP="$PACK_NAME"
+    for cached_zip in "$CACHE_DIR"/*.zip; do
+        [ -f "$cached_zip" ] || continue
+        cz_name=$(basename -- "$cached_zip")
+        case "$cz_name" in
+            SpireAdvisor-v*.zip)
+                [ "$cz_name" = "$KEEP_ADV_ZIP" ] || rm -f -- "$cached_zip"
+                ;;
+            STS2-*.zip)
+                [ "$cz_name" = "$KEEP_PACK_ZIP" ] || rm -f -- "$cached_zip"
+                ;;
+        esac
+    done
 fi

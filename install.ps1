@@ -678,7 +678,15 @@ function Test-WeightsUpToDate {
     if (-not (Test-Path -LiteralPath $target_models_dir)) { return $false }
 
     $checksumMap = Get-PtChecksumsFromReleaseBody -body $net_release.body
-    if ($checksumMap.Count -eq 0) { return $false }
+    if ($checksumMap.Count -eq 0) {
+        $hasPtAssets = ($net_release.assets | Where-Object { $_.name -match '\.pt$' } | Select-Object -First 1) -ne $null
+        $hasPackAsset = ($net_release.assets | Where-Object { $_.name -match '^STS2-.*\.zip$' } | Select-Object -First 1) -ne $null
+        if ((-not $hasPtAssets) -and $hasPackAsset) {
+            $localPts = @(Get-ChildItem -LiteralPath $target_models_dir -Filter "*.pt" -File -ErrorAction SilentlyContinue)
+            return ($localPts.Count -gt 0)
+        }
+        return $false
+    }
 
     $expectedFiles = New-Object System.Collections.Generic.List[string]
     if ($normalized_roles -contains "all") {
@@ -1322,6 +1330,26 @@ try {
                 $hfUrls = @($HF_WEIGHTS_MIRRORS | ForEach-Object { "$_/${safeRoleName}?download=true" })
                 Write-Step "Downloading $role weights ($safeRoleName)..."
                 Invoke-DownloadWithVerify -url $roleAsset.browser_download_url -dest_path $destPt -expected_sha256 $roleSha -explicit_mirror $mirror -preferred_urls $hfUrls -force_download:$force
+                # Clean up older weight files for the same role to prevent disk bloat and stale-model loading.
+                foreach ($oldPt in @(Get-ChildItem -LiteralPath $resolvedModelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue)) {
+                    if (($oldPt.Name -match "^$prefix-.*\.pt$") -and ($oldPt.Name -ine $safeRoleName)) {
+                        Remove-Item -LiteralPath $oldPt.FullName -Force -ErrorAction SilentlyContinue
+                        Write-Ok "Removed outdated weight file: $($oldPt.Name)"
+                    }
+                }
+            }
+        }
+    }
+
+    # Clean up stale cached release archives after successful install.
+    if (Test-Path -LiteralPath $cacheDir) {
+        $keepAdvZip = if ($advAsset -and $advAsset.name) { [string]$advAsset.name } else { "" }
+        $keepPackZip = if ($safePackName) { [string]$safePackName } else { "" }
+        foreach ($cached in @(Get-ChildItem -LiteralPath $cacheDir -Filter "*.zip" -File -ErrorAction SilentlyContinue)) {
+            if (($cached.Name -match '^SpireAdvisor-v.*\.zip$') -and ($cached.Name -ine $keepAdvZip)) {
+                Remove-Item -LiteralPath $cached.FullName -Force -ErrorAction SilentlyContinue
+            } elseif (($cached.Name -match '^STS2-.*\.zip$') -and ($cached.Name -ine $keepPackZip)) {
+                Remove-Item -LiteralPath $cached.FullName -Force -ErrorAction SilentlyContinue
             }
         }
     }
