@@ -10,7 +10,7 @@
 
 - **零依赖**：Windows 仅使用系统自带 PowerShell 5.1；macOS / Linux 使用 POSIX `sh` + `curl`。
 - **自动定位游戏目录**：Windows 自动读取 Steam 注册表与 `libraryfolders.vdf` 遍历多盘符库目录；macOS/Linux（含 Flatpak / Steam Deck）同样自动解析 `libraryfolders.vdf`。
-- **游戏版本强校验**：安装前核对 `release_info.json`（如 `v0.114.0`），不匹配时中止安装，避免版本错配导致闪退。
+- **游戏版本强校验**：安装前核对 `release_info.json`（如 `v0.115.0`），不匹配时中止安装，避免版本错配导致闪退。
 - **RSA 签名校验与多镜像容灾**：安装前使用内置 RSA-2048 公钥验证 `checksums.json` / `checksums.json.sig` 签名，再核对每个下载资产的 SHA-256；根据系统区域自动在 Hugging Face 官方源与 `hf-mirror.com` 之间选择最优顺序，缺失或哈希不一致时自动回退 GitHub 原地址及内置加速镜像（`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`），支持断点续传。
 - **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），升级时自动清理同角色旧版 `.pt` 与过期缓存包。
 - **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件、版本号与权重 SHA-256。升级时先进行进程占用/DLL 锁检测并采用原子重命名替换以保护 `SpireAdvisor.config.json`；若已是最新，交互模式下提供 `1-5` 菜单（保持现状 / 强制修复重装 / 移动模型目录 / 仅卸载模型 / 卸载 SpireAdvisor），并支持选择模型安装位置（默认用户目录 / 游戏 Mod 目录 / 自定义目录）。
@@ -55,7 +55,7 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 .\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
 
 # 使用本地已下载好的离线包安装
-.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
+.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.9.0-STS2-v0.115.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
 
 # 卸载 Mod（保留权重与配置；加 -purgedata 可一并清理 %LOCALAPPDATA%\SpireAdvisor）
 .\install.ps1 -uninstall
@@ -67,18 +67,18 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 curl -fsSL https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/install.sh | sh
 ```
 
-常用参数：`--game-dir`、`--roles ironclad,silent`、`--mirror <prefix>`、`--local-advisor-zip`、`--local-weights`、`--uninstall`、`--purge-data`。
+常用参数（与 `install.ps1` 保持一致，双横杠形式）：`--gamedir`、`--roles ironclad,silent`、`--mirror <prefix>`、`--localadvisorzip`、`--localweightspath`、`--uninstall`、`--purgedata`。
 
 ---
 
-## 参数说明（`install.ps1`）
+## 参数说明（`install.ps1` 使用 `-参数`，`install.sh` 使用 `--参数`）
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `-gamedir` | 自动探测 | 手动指定《杀戮尖塔2》安装目录 |
 | `-modelsdir` | `%LOCALAPPDATA%\SpireAdvisor\models` | 指定 `.pt` 模型存放目录 |
 | `-roles` | `all` | `all`、`none`（不装权重），或逗号分隔角色：`ironclad,silent,defect,regent,necrobinder,fool` |
-| `-advisortag` | `latest` | 指定 `spire-advisor` Release 标签（如 `v1.7.4`） |
+| `-advisortag` | `latest` | 指定 `spire-advisor` Release 标签（如 `v1.9.0`） |
 | `-weightstag` | `latest` | 指定 `spirenet` Release 标签（如 `v2.2`） |
 | `-mirror` | 自动容灾 | 指定 GitHub 下载镜像前缀（留空时直连失败会自动切换内置镜像） |
 | `-localadvisorzip` | 空 | 离线安装时指定本地 Mod 压缩包 |

@@ -46,6 +46,14 @@ def parse_checksums_from_body(body: str) -> dict[str, str]:
     return checksums
 
 
+def extract_asset_digest(asset: dict) -> str:
+    """Extract normalized SHA-256 hex digest from a GitHub Release asset object."""
+    digest = str(asset.get("digest") or "").strip().lower()
+    if digest.startswith("sha256:"):
+        digest = digest[7:]
+    return digest if re.fullmatch(r"[0-9a-f]{64}", digest) else ""
+
+
 def compute_remote_sha256(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "spire-advisor-installer-checksums"})
     h = hashlib.sha256()
@@ -105,9 +113,9 @@ def build_repo_entry(repo: str, existing_repo: dict | None) -> dict:
                 print(f"[WARN] Skipping untrusted asset URL in {repo}@{tag}: {url!r}", file=sys.stderr)
                 continue
 
-            sha = body_checksums.get(name, "")
+            sha = body_checksums.get(name) or extract_asset_digest(asset)
             if not sha:
-                print(f"[INFO] Computing SHA-256 for {repo}@{tag}/{name} (not in release body)...")
+                print(f"[INFO] Computing SHA-256 for {repo}@{tag}/{name} (not in release body or asset digest)...")
                 sha = compute_remote_sha256(url)
 
             assets_out[name] = {

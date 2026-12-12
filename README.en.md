@@ -10,7 +10,7 @@ No need to clone this repository or upstream sources — it fetches official pre
 
 - **Zero dependencies**: Windows uses built-in PowerShell 5.1; macOS / Linux uses POSIX `sh` + `curl`.
 - **Automatic game detection**: Windows reads the Steam registry and parses `libraryfolders.vdf` across all Steam libraries; macOS / Linux (including Flatpak / Steam Deck) also parses `libraryfolders.vdf`.
-- **Strict game version check**: Verifies `release_info.json` (e.g. `v0.114.0`) before installing to prevent version-mismatch crashes.
+- **Strict game version check**: Verifies `release_info.json` (e.g. `v0.115.0`) before installing to prevent version-mismatch crashes.
 - **RSA-signed manifest & mirror failover**: Verifies `checksums.json` / `checksums.json.sig` with an embedded RSA-2048 public key before checking every asset's SHA-256. Orders Hugging Face vs. `hf-mirror.com` automatically by locale/timezone, supports resumable downloads, and falls back to GitHub Releases + built-in mirrors (`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`).
 - **Role-selective weights**: Install the all-in-one 6-role pack (`all`) or only specific characters (e.g. `ironclad,silent`) to save bandwidth; automatically prunes outdated per-role `.pt` files and stale cached archives on upgrade.
 - **Smart integrity check & non-destructive updates**: Checks local mod core files, version, and weights SHA-256. Guards against running-game / locked DLL writes and performs atomic directory swaps to preserve `SpireAdvisor.config.json`. When already up to date, provides a `1-5` interactive menu (keep / force repair / move models dir / uninstall models only / uninstall SpireAdvisor) and lets you choose the models directory (user dir / game mod dir / custom dir).
@@ -55,7 +55,7 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 .\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
 
 # Offline install from locally downloaded archives
-.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.7.4-STS2-v0.114.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
+.\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.9.0-STS2-v0.115.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
 
 # Uninstall mod (keeps weights & config; add -purgedata to also remove %LOCALAPPDATA%\SpireAdvisor)
 .\install.ps1 -uninstall
@@ -67,18 +67,18 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 curl -fsSL https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/install.sh | sh
 ```
 
-Common options: `--game-dir`, `--roles ironclad,silent`, `--mirror <prefix>`, `--local-advisor-zip`, `--local-weights`, `--uninstall`, `--purge-data`.
+Common options (same names as `install.ps1`, with `--` prefix): `--gamedir`, `--roles ironclad,silent`, `--mirror <prefix>`, `--localadvisorzip`, `--localweightspath`, `--uninstall`, `--purgedata`.
 
 ---
 
-## Options (`install.ps1`)
+## Options (`-option` for `install.ps1`, `--option` for `install.sh`)
 
 | Option | Default | Description |
 |---|---|---|
 | `-gamedir` | Auto-detect | Explicit path to *Slay the Spire 2* install directory |
 | `-modelsdir` | `%LOCALAPPDATA%\SpireAdvisor\models` | Target directory for `.pt` model weights |
 | `-roles` | `all` | `all`, `none` (skip weights), or comma-separated: `ironclad,silent,defect,regent,necrobinder,fool` |
-| `-advisortag` | `latest` | `spire-advisor` Release tag (e.g. `v1.7.4`) |
+| `-advisortag` | `latest` | `spire-advisor` Release tag (e.g. `v1.9.0`) |
 | `-weightstag` | `latest` | `spirenet` Release tag (e.g. `v2.2`) |
 | `-mirror` | Auto-failover | Custom GitHub mirror prefix (auto-tries built-in mirrors when empty) |
 | `-localadvisorzip` | Empty | Local SpireAdvisor release zip for offline install |

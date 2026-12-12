@@ -10,8 +10,8 @@ SpireAdvisor & SpireNet 安装器（macOS / Linux 简体中文版）
 
 二、常用参数
 - 仅安装指定角色权重：sh install.sh --lang zh --roles ironclad,silent
-- 手动指定游戏目录：  sh install.sh --lang zh --game-dir "/path/to/Slay the Spire 2"
-- 卸载并清理数据：    sh install.sh --lang zh --uninstall --purge-data
+- 手动指定游戏目录：  sh install.sh --lang zh --gamedir "/path/to/Slay the Spire 2"
+- 卸载并清理数据：    sh install.sh --lang zh --uninstall --purgedata
 
 三、常见问题
 - 游戏版本不一致时，请关注原作者更新公告；交互模式下需两次确认才会安装旧版本。

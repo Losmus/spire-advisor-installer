@@ -10,7 +10,7 @@ TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/sa-sh-test-XXXXXX")
 cleanup() { rm -rf -- "$TMP_ROOT"; }
 trap cleanup EXIT
 
-# Isolate HOME / XDG dirs so --purge-data never touches real user data
+# Isolate HOME / XDG dirs so --purgedata never touches real user data
 export HOME="$TMP_ROOT/fake_home"
 export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_CACHE_HOME="$HOME/.cache"
@@ -67,7 +67,7 @@ APP_DATA="$TMP_ROOT/AppData/SpireAdvisor"
 MODELS_DIR="$APP_DATA/models"
 
 echo "[Test 1] Fresh offline install..."
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --localweightspath "$W_ZIP" --lang en --yes
 assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
 assert_exists "$MODELS_DIR/IRONCLAD-test.pt"
 assert_exists "$MODELS_DIR/SILENT-test.pt"
@@ -79,33 +79,33 @@ mkdir -p -- "$GAME_DIR/mods/SpireAdvisor/models"
 printf 'keep-me' > "$GAME_DIR/mods/SpireAdvisor/models/custom.pt"
 printf 'skip-check' > "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
 
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang zh --yes
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --lang zh --yes
 assert_exists "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
 
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --force --lang en --yes
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --force --lang en --yes
 assert_not_exists "$GAME_DIR/mods/SpireAdvisor/sentinel.txt"
 grep -q '99' "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.config.json"
 assert_exists "$GAME_DIR/mods/SpireAdvisor/models/custom.pt"
 
 echo "[Test 3] Broken install auto-repair..."
 rm -f -- "$GAME_DIR/mods/SpireAdvisor/server/advisor_server.py"
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang zh --yes
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --lang zh --yes
 assert_exists "$GAME_DIR/mods/SpireAdvisor/server/advisor_server.py"
 
 echo "[Test 4] Version mismatch rejection..."
 printf '{"version":"v0.999.0","commit":"deadbeef"}' > "$GAME_DIR/release_info.json"
-if sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --yes 2>/dev/null; then
+if sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --yes 2>/dev/null; then
     echo "ASSERTION FAILED: version mismatch must fail" >&2
     exit 1
 fi
 
-echo "[Test 5] Uninstall & --purge-data..."
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --yes
+echo "[Test 5] Uninstall & --purgedata..."
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --uninstall --yes
 assert_not_exists "$GAME_DIR/mods/SpireAdvisor"
 assert_exists "$MODELS_DIR/IRONCLAD-test.pt"
 assert_exists "$OTHER_MOD/keep.txt"
 
-# Sentinel in default user data dir must survive custom --models-dir purge
+# Sentinel in default user data dir must survive custom --modelsdir purge
 OS_NAME_T=$(uname -s 2>/dev/null || echo "")
 if [ "$OS_NAME_T" = "Darwin" ]; then
     FAKE_DEFAULT_DATA="$HOME/Library/Application Support/SpireAdvisor"
@@ -115,7 +115,7 @@ fi
 mkdir -p -- "$FAKE_DEFAULT_DATA/models"
 printf 'keep-default' > "$FAKE_DEFAULT_DATA/models/sentinel.pt"
 
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --uninstall --purge-data --yes
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --uninstall --purgedata --yes
 assert_not_exists "$APP_DATA"
 assert_exists "$FAKE_DEFAULT_DATA/models/sentinel.pt"
 
@@ -123,23 +123,23 @@ echo "[Test 6] Pre-flight writability check..."
 printf '{"version":"v0.114.0","commit":"a7b9a9c0"}' > "$GAME_DIR/release_info.json"
 BLOCKER_FILE="$TMP_ROOT/not_a_dir.txt"
 printf 'blocker' > "$BLOCKER_FILE"
-if sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$BLOCKER_FILE/models" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes 2>/dev/null; then
+if sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$BLOCKER_FILE/models" --localadvisorzip "$ADV_ZIP" --localweightspath "$W_ZIP" --lang en --yes 2>/dev/null; then
     echo "ASSERTION FAILED: non-writable models-dir must fail" >&2
     exit 1
 fi
 
 echo "[Test 7] Interactive move models & uninstall models only..."
 # First install fresh into MODELS_DIR
-sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --local-weights "$W_ZIP" --lang en --yes
-# Interactive run with --models-dir specified: choose 3 (move), then 3 (custom), then NEW_MODELS_DIR
+sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --localweightspath "$W_ZIP" --lang en --yes
+# Interactive run with --modelsdir specified: choose 3 (move), then 3 (custom), then NEW_MODELS_DIR
 NEW_MODELS_DIR="$TMP_ROOT/MovedModels/models"
-printf '3\n3\n%s\n' "$NEW_MODELS_DIR" | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang en
+printf '3\n3\n%s\n' "$NEW_MODELS_DIR" | sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --lang en
 assert_not_exists "$MODELS_DIR"
 assert_exists "$NEW_MODELS_DIR/IRONCLAD-test.pt"
 assert_exists "$NEW_MODELS_DIR/SILENT-test.pt"
 
 # Interactive run pointing to NEW_MODELS_DIR: choose 4 (uninstall models only)
-printf '4\n' | sh "$INSTALLER" --game-dir "$GAME_DIR" --models-dir "$NEW_MODELS_DIR" --local-advisor-zip "$ADV_ZIP" --roles none --lang en
+printf '4\n' | sh "$INSTALLER" --gamedir "$GAME_DIR" --modelsdir "$NEW_MODELS_DIR" --localadvisorzip "$ADV_ZIP" --roles none --lang en
 assert_not_exists "$NEW_MODELS_DIR"
 assert_exists "$GAME_DIR/mods/SpireAdvisor/SpireAdvisor.dll"
 
@@ -166,9 +166,9 @@ for bad_m in "http://gh-proxy.com/" "file:///etc/passwd" "-K/tmp/cfg" "https://a
         exit 1
     fi
 done
-validate_tag "v1.7.4" "--advisor-tag"
+validate_tag "v1.7.4" "--advisortag"
 for bad_t in "../evil" "-flag" "v1/v2" ".."; do
-    if (validate_tag "$bad_t" "--advisor-tag") 2>/dev/null; then
+    if (validate_tag "$bad_t" "--advisortag") 2>/dev/null; then
         echo "ASSERTION FAILED: invalid tag '$bad_t' must fail" >&2
         exit 1
     fi
@@ -349,7 +349,7 @@ CUSTOM_ZIP="$TMP_ROOT/SpireAdvisor-custom.zip"
 cp -- "$ADV_ZIP" "$CUSTOM_ZIP"
 
 # Unversioned zip should succeed without hardcoded v0.114.0 failure
-sh "$INSTALLER" --game-dir "$VER_GAME" --models-dir "$MODELS_DIR" --local-advisor-zip "$CUSTOM_ZIP" --roles none --lang en --yes
+sh "$INSTALLER" --gamedir "$VER_GAME" --modelsdir "$MODELS_DIR" --localadvisorzip "$CUSTOM_ZIP" --roles none --lang en --yes
 assert_exists "$VER_GAME/mods/SpireAdvisor/SpireAdvisor.dll"
 rm -rf -- "$VER_GAME/mods"
 

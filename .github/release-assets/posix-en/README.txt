@@ -10,8 +10,8 @@ Extract the archive, open a terminal in the extracted folder, and run:
 
 2. Common Options
 - Specific roles only: sh install.sh --lang en --roles ironclad,silent
-- Custom game path:    sh install.sh --lang en --game-dir "/path/to/Slay the Spire 2"
-- Uninstall + purge:   sh install.sh --lang en --uninstall --purge-data
+- Custom game path:    sh install.sh --lang en --gamedir "/path/to/Slay the Spire 2"
+- Uninstall + purge:   sh install.sh --lang en --uninstall --purgedata
 
 3. FAQ
 - On game version mismatch, please check the original author's update announcements.

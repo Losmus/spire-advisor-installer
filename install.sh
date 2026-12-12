@@ -25,19 +25,19 @@ usage() {
 Usage: install.sh [options]
 
 Options:
-  --game-dir PATH          Path to SlayTheSpire2.app (macOS) or game folder (Linux)
-  --models-dir PATH        Target directory for .pt weights
+  --gamedir PATH           Path to SlayTheSpire2.app (macOS) or game folder (Linux)
+  --modelsdir PATH         Target directory for .pt weights
   --roles LIST             Comma-separated roles (all, none, ironclad,silent,defect,regent,necrobinder,fool)
-  --advisor-tag TAG        SpireAdvisor release tag (default: latest)
-  --weights-tag TAG        SpireNet release tag (default: latest)
+  --advisortag TAG         SpireAdvisor release tag (default: latest)
+  --weightstag TAG         SpireNet release tag (default: latest)
   --mirror PREFIX          Optional GitHub download mirror prefix (e.g. https://gh-proxy.com/)
-  --local-advisor-zip PATH Offline SpireAdvisor release zip
-  --local-weights PATH     Offline weights zip, .pt file, or folder
+  --localadvisorzip PATH   Offline SpireAdvisor release zip
+  --localweightspath PATH  Offline weights zip, .pt file, or folder
   --lang zh|en             UI language (default: auto-detect)
   --force                  Force reinstall / redownload even if already up to date
-  --skip-version-check     Skip release_info.json version verification
+  --skipversioncheck       Skip release_info.json version verification
   --uninstall              Uninstall SpireAdvisor mod
-  --purge-data             With --uninstall, also remove models/config directory
+  --purgedata              With --uninstall, also remove models/config directory
   -y, --yes                Non-interactive mode
   -h, --help               Show this help
 EOF
@@ -52,19 +52,19 @@ require_arg() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --game-dir) require_arg "$1" "$#"; GAME_DIR="$2"; shift 2 ;;
-        --models-dir) require_arg "$1" "$#"; MODELS_DIR="$2"; MODELS_DIR_EXPLICIT=1; shift 2 ;;
+        --gamedir) require_arg "$1" "$#"; GAME_DIR="$2"; shift 2 ;;
+        --modelsdir) require_arg "$1" "$#"; MODELS_DIR="$2"; MODELS_DIR_EXPLICIT=1; shift 2 ;;
         --roles) require_arg "$1" "$#"; ROLES="$2"; shift 2 ;;
-        --advisor-tag) require_arg "$1" "$#"; ADVISOR_TAG="$2"; shift 2 ;;
-        --weights-tag) require_arg "$1" "$#"; WEIGHTS_TAG="$2"; shift 2 ;;
+        --advisortag) require_arg "$1" "$#"; ADVISOR_TAG="$2"; shift 2 ;;
+        --weightstag) require_arg "$1" "$#"; WEIGHTS_TAG="$2"; shift 2 ;;
         --mirror) require_arg "$1" "$#"; MIRROR="$2"; shift 2 ;;
-        --local-advisor-zip) require_arg "$1" "$#"; LOCAL_ADVISOR_ZIP="$2"; shift 2 ;;
-        --local-weights) require_arg "$1" "$#"; LOCAL_WEIGHTS_PATH="$2"; shift 2 ;;
+        --localadvisorzip) require_arg "$1" "$#"; LOCAL_ADVISOR_ZIP="$2"; shift 2 ;;
+        --localweightspath) require_arg "$1" "$#"; LOCAL_WEIGHTS_PATH="$2"; shift 2 ;;
         --lang) require_arg "$1" "$#"; LANG_OPT="$2"; shift 2 ;;
         --force) FORCE=1; shift 1 ;;
-        --skip-version-check) SKIP_VERSION_CHECK=1; shift 1 ;;
+        --skipversioncheck) SKIP_VERSION_CHECK=1; shift 1 ;;
         --uninstall) UNINSTALL=1; shift 1 ;;
-        --purge-data) PURGE_DATA=1; shift 1 ;;
+        --purgedata) PURGE_DATA=1; shift 1 ;;
         -y|--yes) YES=1; shift 1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -142,7 +142,7 @@ msg() {
             uninstall_done) printf '[OK] SpireAdvisor 已卸载。\n' ;;
             no_write_perm) printf '[ERROR] 目录无写入权限: %s\n' "${2:-}" >&2 ;;
             hint_gamedir_perm) printf '提示：请检查游戏目录权限，或确认游戏未被只读锁定。\n' >&2 ;;
-            hint_modelsdir_perm) printf '提示：请检查目录权限，或通过 --models-dir 指定其他可写目录。\n' >&2 ;;
+            hint_modelsdir_perm) printf '提示：请检查目录权限，或通过 --modelsdir 指定其他可写目录。\n' >&2 ;;
             models_dir_title) printf '\n请选择模型权重 (.pt) 安装目录：\n' ;;
             models_dir_1) printf '  [1] 默认用户目录（推荐，直接按回车即可）: %s\n' "${2:-}" ;;
             models_dir_2) printf '  [2] 游戏 Mod 目录内: %s\n' "${2:-}" ;;
@@ -189,7 +189,7 @@ msg() {
             uninstall_done) printf '[OK] SpireAdvisor uninstalled.\n' ;;
             no_write_perm) printf '[ERROR] No write permission for directory: %s\n' "${2:-}" >&2 ;;
             hint_gamedir_perm) printf 'Hint: Check game folder permissions or ensure it is not read-only.\n' >&2 ;;
-            hint_modelsdir_perm) printf 'Hint: Check folder permissions or pass --models-dir to specify another writable path.\n' >&2 ;;
+            hint_modelsdir_perm) printf 'Hint: Check folder permissions or pass --modelsdir to specify another writable path.\n' >&2 ;;
             models_dir_title) printf '\nChoose installation directory for model weights (.pt):\n' ;;
             models_dir_1) printf '  [1] Default user directory (recommended, press Enter): %s\n' "${2:-}" ;;
             models_dir_2) printf '  [2] Inside game mod folder: %s\n' "${2:-}" ;;
@@ -468,7 +468,7 @@ $HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"
         fi
     fi
 
-    echo "Error: could not auto-detect Slay the Spire 2. Pass --game-dir explicitly." >&2
+    echo "Error: could not auto-detect Slay the Spire 2. Pass --gamedir explicitly." >&2
     exit 1
 }
 
@@ -920,7 +920,7 @@ check_game_version() {
         actual_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$RELEASE_INFO" | head -n1 | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
         [ -n "$actual_ver" ] || actual_ver="unknown"
         if [ "$YES" -eq 1 ]; then
-            echo "Error: game version mismatch in $RELEASE_INFO (found $actual_ver, expected $expected). Please check the original author's update announcements (or use --skip-version-check to force)." >&2
+            echo "Error: game version mismatch in $RELEASE_INFO (found $actual_ver, expected $expected). Please check the original author's update announcements (or use --skipversioncheck to force)." >&2
             exit 1
         fi
         printf '\n'
@@ -1026,8 +1026,8 @@ check_weights_up_to_date() {
 }
 
 validate_mirror "$MIRROR"
-validate_tag "$ADVISOR_TAG" "--advisor-tag"
-validate_tag "$WEIGHTS_TAG" "--weights-tag"
+validate_tag "$ADVISOR_TAG" "--advisortag"
+validate_tag "$WEIGHTS_TAG" "--weightstag"
 validate_roles_list "$ROLES"
 
 # Resolve SpireAdvisor release info

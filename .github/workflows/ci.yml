@@ -47,6 +47,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check install.ps1 / install.sh consistency
+        if: runner.os == 'Linux'
+        run: python3 .github/scripts/check_consistency.py
       - name: Syntax check install.sh
         run: sh -n ./install.sh && sh -n ./tests/test_install.sh
       - name: ShellCheck install.sh and tests
