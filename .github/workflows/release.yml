@@ -30,6 +30,7 @@ jobs:
 
       - name: Build localized zip bundles
         run: |
+          mkdir -p dist
           python .github/scripts/build_release_zips.py --out-dir dist > dist/manifest.tsv
           cat dist/manifest.tsv
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
