@@ -425,6 +425,61 @@ try {
     & $installer -gamedir $customGame -modelsdir $modelsDir -localadvisorzip $customZip -roles none -lang en -yes
     Assert-True (Test-Path -LiteralPath (Join-Path $customGame "mods\SpireAdvisor\SpireAdvisor.dll")) "Unversioned zip installs on v0.115.0 without hardcoded v0.114.0 check"
 
+    # Test 15: Local artifact auto-detection next to script
+    Write-Host "[Test 15] Local artifact auto-detection..."
+    $scanFnNames = @('Resolve-LocalScanDir', 'Get-ZipArtifactKind', 'Find-LocalArtifacts', 'Select-LocalArtifactsInteractive')
+    $scanAsts = @{}
+    foreach ($fn in $scanFnNames) {
+        $node = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $false)
+        Assert-True ($null -ne $node) "Found $fn AST"
+        $scanAsts[$fn] = $node.Extent.Text
+    }
+    $scanDir = Join-Path $tmpRoot "LocalScan"
+    New-Item -ItemType Directory -Force -Path $scanDir | Out-Null
+    $unrelatedSrc = Join-Path $tmpRoot "unrelated_src"
+    New-Item -ItemType Directory -Force -Path $unrelatedSrc | Out-Null
+    Set-Content -Path (Join-Path $unrelatedSrc "readme.txt") -Value "not a mod"
+    $unrelatedZip = Join-Path $scanDir "unrelated.zip"
+    Compress-Archive -Path (Join-Path $unrelatedSrc "*") -DestinationPath $unrelatedZip -Force
+    Copy-Item -LiteralPath $advZip -Destination (Join-Path $scanDir "my_mod.zip")
+    Copy-Item -LiteralPath $wZip -Destination (Join-Path $scanDir "my_weights.zip")
+
+    & {
+        $ErrorActionPreference = "Stop"
+        function T($k, $a = @()) { return $k }
+        function Write-Step($m) {}
+        function Write-Ok($m) {}
+        function Write-Warn($m) {}
+        function Write-Host($m) {}
+        foreach ($txt in $scanAsts.Values) { Invoke-Expression $txt }
+
+        Assert-True ((Resolve-LocalScanDir -script_root "" -temp_root $tmpRoot -cwd_path $scanDir) -eq "") "Empty script_root returns empty scan dir"
+        $fakeTempScript = Join-Path $tmpRoot "bootstrap"
+        Assert-True ((Resolve-LocalScanDir -script_root $fakeTempScript -temp_root $tmpRoot -cwd_path $scanDir) -eq $scanDir) "Script inside TEMP falls back to cwd"
+        Assert-True ((Resolve-LocalScanDir -script_root $scanDir -temp_root (Join-Path $tmpRoot "other_temp") -cwd_path "C:\Other") -eq $scanDir) "Normal script_root is scanned directly"
+
+        Assert-True ((Get-ZipArtifactKind -zip_path $unrelatedZip) -eq "other") "Unrelated zip classified as other"
+        Assert-True ((Get-ZipArtifactKind -zip_path (Join-Path $scanDir "my_mod.zip")) -eq "mod") "Mod zip classified as mod"
+        Assert-True ((Get-ZipArtifactKind -zip_path (Join-Path $scanDir "my_weights.zip")) -eq "weights") "Weights zip classified as weights"
+
+        $foundZips = Find-LocalArtifacts -scan_dir $scanDir -need_mod $true -need_weights $true
+        Assert-True ($foundZips.ModLabel -eq "my_mod.zip") "Found renamed mod zip without filename regex"
+        Assert-True ($foundZips.WeightsLabel -eq "my_weights.zip") "Found weights zip when no loose .pt present"
+
+        # Loose .pt file takes priority over weights zip
+        Set-Content -Path (Join-Path $scanDir "IRONCLAD-local.pt") -Value "pt"
+        $foundPt = Find-LocalArtifacts -scan_dir $scanDir -need_mod $true -need_weights $true
+        Assert-True ($foundPt.WeightsPath -eq $scanDir) "Loose .pt returns scan directory as WeightsPath"
+
+        function Read-Host($p) { return "" }
+        $chosenDefault = Select-LocalArtifactsInteractive -scan_dir $scanDir -need_mod $true -need_weights $true
+        Assert-True ($null -ne $chosenDefault -and $chosenDefault.ModLabel -eq "my_mod.zip") "Default Enter selects local files"
+
+        function Read-Host($p) { return "2" }
+        $chosenRemote = Select-LocalArtifactsInteractive -scan_dir $scanDir -need_mod $true -need_weights $true
+        Assert-True ($null -eq $chosenRemote) "Option 2 declines local files for remote download"
+    }
+
     Write-Host ""
     Write-Host "ALL SMOKE TESTS PASSED!" -ForegroundColor Green
 } finally {

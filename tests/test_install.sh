@@ -442,4 +442,54 @@ if [ "$FOUND_SHA" != "535f0d13cb6ba81ae1c970c23f01cdf7ad34c0d748e78d99faf06423a0
     exit 1
 fi
 
+echo "[Test 12] Local artifact auto-detection next to script..."
+LOCAL_SCAN_DIR="$TMP_ROOT/LocalScan"
+mkdir -p -- "$LOCAL_SCAN_DIR"
+UNREL_SRC="$TMP_ROOT/unrel_src"
+mkdir -p -- "$UNREL_SRC"
+printf 'not-a-mod' > "$UNREL_SRC/readme.txt"
+UNREL_ZIP="$LOCAL_SCAN_DIR/unrelated.zip"
+if command -v zip >/dev/null 2>&1; then
+    (cd "$UNREL_SRC" && zip -qr "$UNREL_ZIP" .)
+else
+    python3 - "$UNREL_SRC" "$UNREL_ZIP" <<'PY'
+import pathlib, sys, zipfile
+src = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], "w") as zf:
+    for p in src.rglob("*"):
+        if p.is_file():
+            zf.write(p, p.relative_to(src))
+PY
+fi
+cp -- "$ADV_ZIP" "$LOCAL_SCAN_DIR/my mod.zip"
+cp -- "$W_ZIP" "$LOCAL_SCAN_DIR/my_weights.zip"
+
+SCAN_HELPER="$TMP_ROOT/scan_helper.sh"
+sed -n '/^zip_artifact_kind()/,/^MANIFEST_JSON=/p' "$INSTALLER" | sed '$d' > "$SCAN_HELPER"
+(
+    msg() { echo "MSG:$1:${2:-}:${3:-}"; }
+    read_prompt() { READ_INPUT="$MOCK_CHOICE"; return 0; }
+    # shellcheck source=/dev/null
+    . "$SCAN_HELPER"
+
+    [ "$(zip_artifact_kind "$UNREL_ZIP")" = "other" ] || { echo "ASSERTION FAILED: unrelated.zip must be other" >&2; exit 1; }
+    [ "$(zip_artifact_kind "$LOCAL_SCAN_DIR/my mod.zip")" = "mod" ] || { echo "ASSERTION FAILED: my mod.zip must be mod" >&2; exit 1; }
+    [ "$(zip_artifact_kind "$LOCAL_SCAN_DIR/my_weights.zip")" = "weights" ] || { echo "ASSERTION FAILED: my_weights.zip must be weights" >&2; exit 1; }
+
+    MOCK_CHOICE=""
+    select_local_artifacts_interactive "$LOCAL_SCAN_DIR" 1 1 >/dev/null
+    [ "$FOUND_MOD_LABEL" = "my mod.zip" ] || { echo "ASSERTION FAILED: expected 'my mod.zip', got '$FOUND_MOD_LABEL'" >&2; exit 1; }
+    [ "$FOUND_WEIGHTS_LABEL" = "my_weights.zip" ] || { echo "ASSERTION FAILED: expected 'my_weights.zip', got '$FOUND_WEIGHTS_LABEL'" >&2; exit 1; }
+
+    printf 'pt' > "$LOCAL_SCAN_DIR/IRONCLAD-local.pt"
+    select_local_artifacts_interactive "$LOCAL_SCAN_DIR" 1 1 >/dev/null
+    [ "$FOUND_WEIGHTS_PATH" = "$LOCAL_SCAN_DIR" ] || { echo "ASSERTION FAILED: loose .pt must return scan dir" >&2; exit 1; }
+
+    MOCK_CHOICE="2"
+    if select_local_artifacts_interactive "$LOCAL_SCAN_DIR" 1 1 >/dev/null; then
+        echo "ASSERTION FAILED: option 2 must decline local files" >&2
+        exit 1
+    fi
+)
+
 echo "ALL SH SMOKE TESTS PASSED!"

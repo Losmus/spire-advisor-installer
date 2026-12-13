@@ -20,6 +20,8 @@ SpireAdvisor & SpireNet Installer (Windows - English)
   Paste or drag the Slay the Spire 2 folder (containing release_info.json) when prompted.
 - File locked / cannot replace DLL:
   Fully close Slay the Spire 2 and any background Python processes, then retry.
+- Using already-downloaded local files:
+  Place the original Mod archive (.zip) and/or model weights (.pt files or weights .zip) next to "Install-or-Update.bat" and run it. The installer will detect them and ask whether to install locally (skips cloud signature & SHA-256 verification) or download remotely.
 
 4. Advanced PowerShell Usage (run from the extracted folder)
 - Specific roles only:   .\install.ps1 -lang en -roles ironclad,silent

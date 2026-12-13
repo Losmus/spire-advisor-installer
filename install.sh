@@ -170,6 +170,14 @@ msg() {
             version_mismatch_confirm_prompt) printf '请再次确认 [1-2，默认 1]: ' ;;
             version_mismatch_cancelled) printf '[OK] 已取消安装，未做任何改动。请关注原作者更新公告。\n' ;;
             version_mismatch_confirmed) printf '[WARN] 用户已二次确认强行安装旧版本 Mod（游戏: %s，Mod 适配: %s）。\n' "${2:-}" "${3:-}" ;;
+            local_found_title) printf '\n==> 检测到脚本同目录 (%s) 存在本地文件：\n' "${2:-}" ;;
+            local_found_warn) printf '    [WARN] 提示：使用本地文件将跳过云端签名与 SHA-256 校验，请确保文件来自官方可信渠道。\n' ;;
+            local_found_opt_use) printf '  [1] 使用上述本地文件安装（跳过下载，推荐，直接按回车）\n' ;;
+            local_found_opt_remote) printf '  [2] 仍从远程下载最新官方版本\n' ;;
+            local_found_prompt) printf '请输入选项 [1-2，默认 1]: ' ;;
+            local_found_using) printf '    [OK] 已选择使用本地文件进行安装。\n' ;;
+            local_found_remote) printf '    [OK] 已选择从远程下载。\n' ;;
+            local_found_pt_label) printf '%s 个 .pt 文件 (%s)' "${2:-}" "${3:-}" ;;
         esac
     else
         case "$key" in
@@ -217,6 +225,14 @@ msg() {
             version_mismatch_confirm_prompt) printf 'Confirm again [1-2, default 1]: ' ;;
             version_mismatch_cancelled) printf '[OK] Installation cancelled without changes. Please check the original author'\''s update announcements.\n' ;;
             version_mismatch_confirmed) printf '[WARN] User confirmed installing older Mod version despite mismatch (Game: %s, Mod expects: %s).\n' "${2:-}" "${3:-}" ;;
+            local_found_title) printf '\n==> Detected local file(s) next to the script (%s):\n' "${2:-}" ;;
+            local_found_warn) printf '    [WARN] Note: Using local files skips cloud signature and SHA-256 verification. Ensure they come from a trusted official source.\n' ;;
+            local_found_opt_use) printf '  [1] Use these local file(s) to install (skip download, recommended, press Enter)\n' ;;
+            local_found_opt_remote) printf '  [2] Still download the latest official release remotely\n' ;;
+            local_found_prompt) printf 'Choose an option [1-2, default 1]: ' ;;
+            local_found_using) printf '    [OK] Using local file(s) for installation.\n' ;;
+            local_found_remote) printf '    [OK] Downloading remotely instead.\n' ;;
+            local_found_pt_label) printf '%s .pt file(s) (%s)' "${2:-}" "${3:-}" ;;
         esac
     fi
 }
@@ -1038,8 +1054,148 @@ ADV_URL=""
 ADV_NAME=""
 ADV_SHA=""
 
+resolve_local_scan_dir() {
+    if is_piped_script; then
+        return 0
+    fi
+    [ -f "$0" ] || return 0
+    s_dir=$(dirname -- "$0")
+    CDPATH='' cd -P -- "$s_dir" 2>/dev/null && pwd -P || return 0
+}
+
+zip_artifact_kind() {
+    z_path="$1"
+    [ -f "$z_path" ] || { printf 'other'; return; }
+    entries=""
+    if command -v unzip >/dev/null 2>&1; then
+        entries=$(unzip -Z -1 -- "$z_path" 2>/dev/null) || { printf 'other'; return; }
+    elif command -v python3 >/dev/null 2>&1; then
+        entries=$(python3 - "$z_path" <<'PY' 2>/dev/null
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "r") as zf:
+    for info in zf.infolist():
+        print(info.filename)
+PY
+        ) || { printf 'other'; return; }
+    else
+        printf 'other'
+        return
+    fi
+    printf '%s\n' "$entries" | awk '
+        BEGIN { has_pt = 0 }
+        {
+            s = $0
+            gsub(/\\/, "/", s)
+            n = split(s, parts, "/")
+            leaf = tolower(parts[n])
+            if (leaf == "spireadvisor.dll") { print "mod"; found = 1; exit }
+            if (leaf ~ /\.pt$/) { has_pt = 1 }
+        }
+        END {
+            if (!found) {
+                if (has_pt) print "weights"; else print "other"
+            }
+        }
+    '
+}
+
+select_local_artifacts_interactive() {
+    scan_dir="$1"
+    need_mod="$2"
+    need_weights="$3"
+    FOUND_MOD_ZIP=""
+    FOUND_MOD_LABEL=""
+    FOUND_WEIGHTS_PATH=""
+    FOUND_WEIGHTS_LABEL=""
+
+    [ -n "$scan_dir" ] && [ -d "$scan_dir" ] || return 1
+
+    pt_count=0
+    pt_summary=""
+    first_weights_zip=""
+    first_weights_zip_name=""
+
+    # Iterate top-level files sorted newest first (handles spaces in filenames)
+    OLD_IFS="$IFS"
+    IFS='
+'
+    for f in $(ls -1t -- "$scan_dir" 2>/dev/null || true); do
+        IFS="$OLD_IFS"
+        full="$scan_dir/$f"
+        [ -f "$full" ] || continue
+        low=$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')
+        case "$low" in
+            *.zip)
+                kind=$(zip_artifact_kind "$full")
+                if [ "$need_mod" -eq 1 ] && [ "$kind" = "mod" ] && [ -z "$FOUND_MOD_ZIP" ]; then
+                    FOUND_MOD_ZIP="$full"
+                    FOUND_MOD_LABEL="$f"
+                elif [ "$need_weights" -eq 1 ] && [ "$kind" = "weights" ] && [ -z "$first_weights_zip" ]; then
+                    first_weights_zip="$full"
+                    first_weights_zip_name="$f"
+                fi
+                ;;
+            *.pt)
+                if [ "$need_weights" -eq 1 ]; then
+                    pt_count=$((pt_count + 1))
+                    if [ "$pt_count" -le 3 ]; then
+                        if [ -z "$pt_summary" ]; then pt_summary="$f"; else pt_summary="$pt_summary, $f"; fi
+                    elif [ "$pt_count" -eq 4 ]; then
+                        pt_summary="$pt_summary, ..."
+                    fi
+                fi
+                ;;
+        esac
+    done
+    IFS="$OLD_IFS"
+
+    if [ "$need_weights" -eq 1 ]; then
+        if [ "$pt_count" -gt 0 ]; then
+            FOUND_WEIGHTS_PATH="$scan_dir"
+            FOUND_WEIGHTS_LABEL=$(msg local_found_pt_label "$pt_count" "$pt_summary")
+        elif [ -n "$first_weights_zip" ]; then
+            FOUND_WEIGHTS_PATH="$first_weights_zip"
+            FOUND_WEIGHTS_LABEL="$first_weights_zip_name"
+        fi
+    fi
+
+    if [ -z "$FOUND_MOD_ZIP" ] && [ -z "$FOUND_WEIGHTS_PATH" ]; then
+        return 1
+    fi
+
+    msg local_found_title "$scan_dir"
+    [ -n "$FOUND_MOD_ZIP" ] && printf '    Mod     : %s\n' "$FOUND_MOD_LABEL"
+    [ -n "$FOUND_WEIGHTS_PATH" ] && printf '    Weights : %s\n' "$FOUND_WEIGHTS_LABEL"
+    msg local_found_warn
+    msg local_found_opt_use
+    msg local_found_opt_remote
+    msg local_found_prompt
+    if ! read_prompt; then
+        CHOICE="1"
+    else
+        CHOICE=$(printf '%s' "$READ_INPUT" | tr -d '[:space:]')
+    fi
+    if [ -z "$CHOICE" ] || [ "$CHOICE" = "1" ]; then
+        msg local_found_using
+        return 0
+    fi
+    msg local_found_remote
+    return 1
+}
+
 MANIFEST_JSON="$WORK_DIR/checksums.json"
 HAS_MANIFEST=0
+NEED_LOCAL_MOD_SCAN=0
+NEED_LOCAL_WEIGHTS_SCAN=0
+if [ "$YES" -eq 0 ] && [ -z "$ADVISOR_ZIP" ]; then NEED_LOCAL_MOD_SCAN=1; fi
+if [ "$YES" -eq 0 ] && [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; then NEED_LOCAL_WEIGHTS_SCAN=1; fi
+if [ "$NEED_LOCAL_MOD_SCAN" -eq 1 ] || [ "$NEED_LOCAL_WEIGHTS_SCAN" -eq 1 ]; then
+    SCAN_DIR=$(resolve_local_scan_dir)
+    if [ -n "$SCAN_DIR" ] && select_local_artifacts_interactive "$SCAN_DIR" "$NEED_LOCAL_MOD_SCAN" "$NEED_LOCAL_WEIGHTS_SCAN"; then
+        [ -n "$FOUND_MOD_ZIP" ] && ADVISOR_ZIP="$FOUND_MOD_ZIP"
+        [ -n "$FOUND_WEIGHTS_PATH" ] && LOCAL_WEIGHTS_PATH="$FOUND_WEIGHTS_PATH"
+    fi
+fi
 if [ -z "$ADVISOR_ZIP" ] || { [ "$ROLES" != "none" ] && [ -z "$LOCAL_WEIGHTS_PATH" ]; }; then
     if fetch_verified_manifest "$MANIFEST_JSON"; then
         HAS_MANIFEST=1

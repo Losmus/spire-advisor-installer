@@ -14,6 +14,7 @@
 - **RSA 签名校验与多镜像容灾**：安装前使用内置 RSA-2048 公钥验证 `checksums.json` / `checksums.json.sig` 签名，再核对每个下载资产的 SHA-256；根据系统区域自动在 Hugging Face 官方源与 `hf-mirror.com` 之间选择最优顺序，缺失或哈希不一致时自动回退 GitHub 原地址及内置加速镜像（`gh-proxy.com` / `v4.gh-proxy.org` / `ghfast.top` / `ghproxy.net`），支持断点续传。
 - **按角色按需下载**：支持全 6 角色整合包（`all`），也支持只下载指定角色权重（如 `ironclad,silent`），升级时自动清理同角色旧版 `.pt` 与过期缓存包。
 - **无破坏幂等更新与智能检测**：安装前校验本地 Mod 核心文件、版本号与权重 SHA-256。升级时先进行进程占用/DLL 锁检测并采用原子重命名替换以保护 `SpireAdvisor.config.json`；若已是最新，交互模式下提供 `1-5` 菜单（保持现状 / 强制修复重装 / 移动模型目录 / 仅卸载模型 / 卸载 SpireAdvisor），并支持选择模型安装位置（默认用户目录 / 游戏 Mod 目录 / 自定义目录）。
+- **本地离线包自动识别**：交互模式下会自动扫描脚本同目录的 `.zip`（通过内部索引区分 Mod 包与模型包）和 `.pt` 文件，检测到后提示选择「使用本地文件安装（跳过下载）」或「仍从远程下载」。
 - **自动双语提示**：根据系统语言自动切换中文 / 英文提示（也可用 `-lang zh|en` 手动指定）。
 - **纯小写参数**：所有命令行参数统一为纯小写，无需区分大小写。
 
@@ -54,7 +55,7 @@ irm https://raw.githubusercontent.com/Losmus/spire-advisor-installer/main/instal
 # 手动指定游戏目录
 .\install.ps1 -gamedir "G:\SteamLibrary\steamapps\common\Slay the Spire 2"
 
-# 使用本地已下载好的离线包安装
+# 使用本地已下载好的离线包安装（也可直接把原版 .zip / .pt 放到脚本同目录后运行，自动提示识别）
 .\install.ps1 -localadvisorzip ".\SpireAdvisor-v1.9.0-STS2-v0.115.0.zip" -localweightspath ".\STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip"
 
 # 卸载 Mod（保留权重与配置；加 -purgedata 可一并清理 %LOCALAPPDATA%\SpireAdvisor）

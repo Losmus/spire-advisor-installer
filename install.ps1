@@ -154,6 +154,14 @@ $MSG = @{
         version_mismatch_confirm_prompt = "\u8bf7\u518d\u6b21\u786e\u8ba4 [1-2\uff0c\u9ed8\u8ba4 1]"
         version_mismatch_cancelled      = "\u5df2\u53d6\u6d88\u5b89\u88c5\uff0c\u672a\u505a\u4efb\u4f55\u6539\u52a8\u3002\u8bf7\u5173\u6ce8\u539f\u4f5c\u8005\u66f4\u65b0\u516c\u544a\u3002"
         version_mismatch_confirmed      = "\u7528\u6237\u5df2\u4e8c\u6b21\u786e\u8ba4\u5f3a\u884c\u5b89\u88c5\u65e7\u7248\u672c Mod\uff08\u6e38\u620f: {0}\uff0cMod \u9002\u914d: {1}\uff09\u3002"
+        local_found_title               = "\u68c0\u6d4b\u5230\u811a\u672c\u540c\u76ee\u5f55 ({0}) \u5b58\u5728\u672c\u5730\u6587\u4ef6\uff1a"
+        local_found_warn                = "\u63d0\u793a\uff1a\u4f7f\u7528\u672c\u5730\u6587\u4ef6\u5c06\u8df3\u8fc7\u4e91\u7aef\u7b7e\u540d\u4e0e SHA-256 \u6821\u9a8c\uff0c\u8bf7\u786e\u4fdd\u6587\u4ef6\u6765\u81ea\u5b98\u65b9\u53ef\u4fe1\u6e20\u9053\u3002"
+        local_found_opt_use             = "  [1] \u4f7f\u7528\u4e0a\u8ff0\u672c\u5730\u6587\u4ef6\u5b89\u88c5\uff08\u8df3\u8fc7\u4e0b\u8f7d\uff0c\u63a8\u8350\uff0c\u76f4\u63a5\u6309\u56de\u8f66\uff09"
+        local_found_opt_remote          = "  [2] \u4ecd\u4ece\u8fdc\u7a0b\u4e0b\u8f7d\u6700\u65b0\u5b98\u65b9\u7248\u672c"
+        local_found_prompt              = "\u8bf7\u8f93\u5165\u9009\u9879 [1-2\uff0c\u9ed8\u8ba4 1]"
+        local_found_using               = "\u5df2\u9009\u62e9\u4f7f\u7528\u672c\u5730\u6587\u4ef6\u8fdb\u884c\u5b89\u88c5\u3002"
+        local_found_remote              = "\u5df2\u9009\u62e9\u4ece\u8fdc\u7a0b\u4e0b\u8f7d\u3002"
+        local_found_pt_label            = "{0} \u4e2a .pt \u6587\u4ef6 ({1})"
     }
     en = @{
         locating_game       = "Locating Slay the Spire 2 installation..."
@@ -215,6 +223,14 @@ $MSG = @{
         version_mismatch_confirm_prompt = "Confirm again [1-2, default 1]"
         version_mismatch_cancelled      = "Installation cancelled without changes. Please check the original author's update announcements."
         version_mismatch_confirmed      = "User confirmed installing older Mod version despite mismatch (Game: {0}, Mod expects: {1})."
+        local_found_title               = "Detected local file(s) next to the script ({0}):"
+        local_found_warn                = "Note: Using local files skips cloud signature and SHA-256 verification. Ensure they come from a trusted official source."
+        local_found_opt_use             = "  [1] Use these local file(s) to install (skip download, recommended, press Enter)"
+        local_found_opt_remote          = "  [2] Still download the latest official release remotely"
+        local_found_prompt              = "Choose an option [1-2, default 1]"
+        local_found_using               = "Using local file(s) for installation."
+        local_found_remote              = "Downloading remotely instead."
+        local_found_pt_label            = "{0} .pt file(s) ({1})"
     }
 }
 
@@ -1163,6 +1179,112 @@ function Invoke-UninstallModelsOnly {
     Write-Ok (T "uninstall_models_done" @($ptFiles.Count, $target_models_dir))
 }
 
+function Resolve-LocalScanDir {
+    param([string]$script_root, [string]$temp_root, [string]$cwd_path)
+    if ([string]::IsNullOrWhiteSpace($script_root)) { return "" }
+    try {
+        $normScript = [System.IO.Path]::GetFullPath($script_root).TrimEnd('\', '/')
+        if ($temp_root) {
+            $normTemp = [System.IO.Path]::GetFullPath($temp_root).TrimEnd('\', '/')
+            if ($normScript.StartsWith($normTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $cwd_path
+            }
+        }
+        return $script_root
+    } catch {
+        return ""
+    }
+}
+
+function Get-ZipArtifactKind {
+    param([string]$zip_path)
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($zip_path)
+        try {
+            $hasPt = $false
+            foreach ($entry in $archive.Entries) {
+                $norm = $entry.FullName.Replace('\', '/')
+                $leaf = $norm.Substring($norm.LastIndexOf('/') + 1)
+                if ($leaf -ieq "SpireAdvisor.dll") { return "mod" }
+                if ($leaf.EndsWith(".pt", [System.StringComparison]::OrdinalIgnoreCase)) { $hasPt = $true }
+            }
+            if ($hasPt) { return "weights" }
+            return "other"
+        } finally {
+            $archive.Dispose()
+        }
+    } catch {
+        return "other"
+    }
+}
+
+function Find-LocalArtifacts {
+    param([string]$scan_dir, [bool]$need_mod, [bool]$need_weights)
+    $result = [PSCustomObject]@{
+        ModZip         = ""
+        ModLabel       = ""
+        WeightsPath    = ""
+        WeightsLabel   = ""
+    }
+    if ([string]::IsNullOrWhiteSpace($scan_dir) -or (-not (Test-Path -LiteralPath $scan_dir))) {
+        return $result
+    }
+    $zips = @(Get-ChildItem -LiteralPath $scan_dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ieq ".zip" } | Sort-Object LastWriteTime -Descending)
+    $pts = @(Get-ChildItem -LiteralPath $scan_dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ieq ".pt" } | Sort-Object Name)
+
+    $modZips = New-Object System.Collections.Generic.List[object]
+    $weightZips = New-Object System.Collections.Generic.List[object]
+    foreach ($z in $zips) {
+        $kind = Get-ZipArtifactKind -zip_path $z.FullName
+        if ($kind -eq "mod") {
+            $modZips.Add($z)
+        } elseif ($kind -eq "weights") {
+            $weightZips.Add($z)
+        }
+    }
+
+    if ($need_mod -and $modZips.Count -gt 0) {
+        $result.ModZip = $modZips[0].FullName
+        $result.ModLabel = $modZips[0].Name
+    }
+    if ($need_weights) {
+        if ($pts.Count -gt 0) {
+            $names = @($pts | Select-Object -First 3 | ForEach-Object { $_.Name })
+            $summary = $names -join ", "
+            if ($pts.Count -gt 3) { $summary += ", ..." }
+            $result.WeightsPath = $scan_dir
+            $result.WeightsLabel = (T "local_found_pt_label" @($pts.Count, $summary))
+        } elseif ($weightZips.Count -gt 0) {
+            $result.WeightsPath = $weightZips[0].FullName
+            $result.WeightsLabel = $weightZips[0].Name
+        }
+    }
+    return $result
+}
+
+function Select-LocalArtifactsInteractive {
+    param([string]$scan_dir, [bool]$need_mod, [bool]$need_weights)
+    $found = Find-LocalArtifacts -scan_dir $scan_dir -need_mod $need_mod -need_weights $need_weights
+    if ((-not $found.ModZip) -and (-not $found.WeightsPath)) {
+        return $null
+    }
+    Write-Host ""
+    Write-Step (T "local_found_title" @($scan_dir))
+    if ($found.ModZip) { Write-Host "    Mod     : $($found.ModLabel)" }
+    if ($found.WeightsPath) { Write-Host "    Weights : $($found.WeightsLabel)" }
+    Write-Warn (T "local_found_warn")
+    Write-Host (T "local_found_opt_use")
+    Write-Host (T "local_found_opt_remote")
+    $choice = (Read-Host (T "local_found_prompt")).Trim()
+    if (-not $choice -or $choice -eq "1") {
+        Write-Ok (T "local_found_using")
+        return $found
+    }
+    Write-Ok (T "local_found_remote")
+    return $null
+}
+
 # ==================== Main ====================
 if ($mirror) { [void](Assert-ValidMirror -mirror_url $mirror) }
 [void](Assert-ValidTag -tag_val $advisortag -param_name "-advisortag")
@@ -1187,6 +1309,19 @@ $advAsset = $null
 $targetModVersion = $null
 $expectedGameVer = $null
 $checksumManifest = $null
+
+$needLocalModScan = (-not $yes) -and (-not $localadvisorzip)
+$needLocalWeightsScan = (-not $yes) -and (-not ($normalizedRoles -contains "none")) -and (-not $localweightspath)
+if ($needLocalModScan -or $needLocalWeightsScan) {
+    $scanDir = Resolve-LocalScanDir -script_root $PSScriptRoot -temp_root $env:TEMP -cwd_path (Get-Location).Path
+    if ($scanDir) {
+        $chosenLocal = Select-LocalArtifactsInteractive -scan_dir $scanDir -need_mod $needLocalModScan -need_weights $needLocalWeightsScan
+        if ($null -ne $chosenLocal) {
+            if ($chosenLocal.ModZip) { $localadvisorzip = $chosenLocal.ModZip }
+            if ($chosenLocal.WeightsPath) { $localweightspath = $chosenLocal.WeightsPath }
+        }
+    }
+}
 
 if ((-not $localadvisorzip) -or ((-not ($normalizedRoles -contains "none")) -and (-not $localweightspath))) {
     $checksumManifest = Get-VerifiedChecksumsManifest -explicit_mirror $mirror
